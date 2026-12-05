@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MultiDL: free video and audio downloader for Android</title>
+<meta name="description" content="Paste a link, pick a quality, download. MultiDL runs entirely on your phone: no server, no account, no ads. Works with YouTube, Instagram, TikTok, Facebook, X, Twitch and more.">
+<meta name="theme-color" content="#0e1018">
+<meta property="og:title" content="MultiDL: free video and audio downloader for Android">
+<meta property="og:description" content="Paste a link, pick a quality, download. No server, no account, no ads.">
+<meta property="og:type" content="website">
+<link rel="icon" href="logo.png">
+<style>
+  :root {
+    --bg: #0e1018;
+    --bg-glow: rgba(124, 124, 248, 0.16);
+    --panel: #1a1d2e;
+    --panel-2: #23263a;
+    --text: #eef0ff;
+    --muted: #a3a8c3;
+    --accent: #8383fb;
+    --accent-text: #0e1018;
+    --border: rgba(238, 240, 255, 0.12);
+    --shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    background: var(--bg);
+    background-image: radial-gradient(900px 500px at 80% -10%, var(--bg-glow), transparent 70%);
+    background-repeat: no-repeat;
+    color: var(--text);
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+  img { max-width: 100%; display: block; }
+  a { color: var(--accent); }
+  .wrap { width: min(1080px, 100% - 40px); margin-inline: auto; }
+  section { padding: 72px 0; }
+  h1, h2, h3 { line-height: 1.15; margin: 0 0 12px; }
+  h2 { font-size: clamp(1.7rem, 4vw, 2.3rem); letter-spacing: -0.02em; }
+  .lead { color: var(--muted); font-size: 1.1rem; max-width: 640px; }
+  .eyebrow { color: var(--accent); font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; font-size: 0.78rem; margin-bottom: 8px; }
+  .center { text-align: center; }
+  .center .lead { margin-inline: auto; }
+
+  /* ---------- Buttons ---------- */
+  .btn {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 13px 22px; border-radius: 14px; font-weight: 700; font-size: 1rem;
+    text-decoration: none; border: 1px solid transparent; cursor: pointer;
+    transition: transform .15s ease, box-shadow .15s ease;
+  }
+  .btn:hover { transform: translateY(-2px); }
+  .btn-primary { background: var(--accent); color: var(--accent-text); box-shadow: 0 10px 24px color-mix(in srgb, var(--accent) 35%, transparent); }
+  .btn-ghost { background: transparent; color: var(--text); border-color: var(--border); }
+
+  /* ---------- Navigation ---------- */
+  nav {
+    position: sticky; top: 0; z-index: 10;
+    background: color-mix(in srgb, var(--bg) 82%, transparent);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+  }
+  .nav-inner { display: flex; align-items: center; justify-content: space-between; height: 64px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 1.15rem; color: var(--text); text-decoration: none; }
+  .brand img { width: 32px; height: 32px; border-radius: 8px; }
+  .nav-links { display: flex; align-items: center; gap: 22px; }
+  .nav-links a { color: var(--muted); text-decoration: none; font-weight: 600; font-size: 0.95rem; }
+  .nav-links a:hover { color: var(--text); }
+  .nav-links .btn { padding: 9px 16px; font-size: 0.9rem; color: var(--accent-text); }
+  @media (max-width: 760px) { .nav-links a:not(.btn) { display: none; } }
+
+  /* ---------- Hero ---------- */
+  .hero { padding: 64px 0 48px; }
+  .hero-grid { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 40px; align-items: center; }
+  .hero h1 { font-size: clamp(2.4rem, 6vw, 3.8rem); letter-spacing: -0.03em; }
+  .hero h1 span { color: var(--accent); }
+  .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 26px 0 14px; }
+  .hero-note { color: var(--muted); font-size: 0.9rem; }
+  .badge {
+    display: inline-block; padding: 4px 12px; border-radius: 999px; font-size: 0.82rem; font-weight: 700;
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--border); margin-bottom: 16px;
+  }
+  .phones { position: relative; height: 520px; }
+  .phone {
+    position: absolute; width: 235px; border-radius: 30px; border: 1px solid var(--border);
+    box-shadow: var(--shadow); background: var(--panel);
+  }
+  .phone.one { left: 6%; top: 40px; transform: rotate(-5deg); z-index: 1; }
+  .phone.two { right: 4%; top: 0; transform: rotate(4deg); z-index: 2; }
+  @media (max-width: 860px) {
+    .hero-grid { grid-template-columns: 1fr; }
+    .phones { height: 470px; max-width: 460px; margin-inline: auto; width: 100%; }
+    .phone { width: 210px; }
+  }
+
+  /* ---------- Cards and grids ---------- */
+  .grid { display: grid; gap: 18px; margin-top: 36px; }
+  .grid.three { grid-template-columns: repeat(3, 1fr); }
+  .grid.four { grid-template-columns: repeat(4, 1fr); }
+  @media (max-width: 900px) { .grid.three, .grid.four { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 560px) { .grid.three, .grid.four { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 20px; padding: 22px;
+  }
+  .card h3 { font-size: 1.1rem; }
+  .card p { margin: 0; color: var(--muted); font-size: 0.97rem; }
+  .icon {
+    width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center;
+    background: color-mix(in srgb, var(--accent) 18%, transparent); font-size: 1.35rem; margin-bottom: 14px;
+  }
+  .step-num {
+    width: 38px; height: 38px; border-radius: 50%; background: var(--accent); color: var(--accent-text);
+    display: grid; place-items: center; font-weight: 800; margin-bottom: 14px;
+  }
+  .tag {
+    display: inline-block; font-size: 0.78rem; font-weight: 700; padding: 3px 10px; border-radius: 999px;
+    background: var(--panel-2); border: 1px solid var(--border); margin-bottom: 10px; color: var(--muted);
+  }
+
+  /* ---------- Screenshots ---------- */
+  .shots {
+    display: flex; gap: 18px; overflow-x: auto; padding: 8px 20px 28px; margin-top: 30px;
+    scroll-snap-type: x mandatory; -webkit-overflow-scrolling: touch;
+  }
+  .shots figure { margin: 0; flex: 0 0 auto; scroll-snap-align: center; width: 230px; }
+  .shots img { border-radius: 26px; border: 1px solid var(--border); box-shadow: var(--shadow); }
+  .shots figcaption { text-align: center; color: var(--muted); font-size: 0.9rem; margin-top: 12px; }
+  @media (min-width: 1200px) { .shots { justify-content: center; } }
+
+  /* ---------- Sites ---------- */
+  .sites { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 28px; }
+  .site {
+    padding: 10px 20px; border-radius: 999px; background: var(--panel); border: 1px solid var(--border); font-weight: 700;
+  }
+  .small { color: var(--muted); font-size: 0.92rem; }
+
+  /* ---------- What's new ---------- */
+  #whatsnew { display: none; margin: 36px auto 0; max-width: 560px; text-align: left; }
+  #whatsnew ul { margin: 8px 0 0; padding-left: 20px; color: var(--muted); }
+
+  /* ---------- FAQ ---------- */
+  details {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 16px; padding: 4px 20px; margin-bottom: 12px;
+  }
+  summary { cursor: pointer; font-weight: 700; padding: 14px 0; list-style: none; display: flex; justify-content: space-between; gap: 12px; }
+  summary::-webkit-details-marker { display: none; }
+  summary::after { content: "+"; color: var(--accent); font-size: 1.4rem; line-height: 1; }
+  details[open] summary::after { content: "\2212"; }
+  details p { margin: 0 0 16px; color: var(--muted); }
+  .faq { max-width: 760px; margin: 32px auto 0; }
+
+  /* ---------- Call to action and footer ---------- */
+  .cta {
+    background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 24%, var(--panel)), var(--panel));
+    border: 1px solid var(--border); border-radius: 28px; padding: 54px 24px; text-align: center;
+  }
+  .cta .hero-actions { justify-content: center; }
+  footer { border-top: 1px solid var(--border); padding: 36px 0 48px; color: var(--muted); font-size: 0.92rem; }
+  .foot-links { display: flex; flex-wrap: wrap; gap: 18px; margin-bottom: 16px; }
+  .foot-links a { color: var(--text); text-decoration: none; font-weight: 600; }
+  .foot-links a:hover { color: var(--accent); }
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="wrap nav-inner">
+    <a class="brand" href="#top"><img src="logo.png" alt="">MultiDL</a>
+    <div class="nav-links">
+      <a href="#features">Features</a>
+      <a href="#screenshots">Screenshots</a>
+      <a href="#install">Install</a>
+      <a href="#faq">FAQ</a>
+      <a class="btn btn-primary" href="https://github.com/mrrwhoo1/MultiDL/releases/download/V1.1/MultiDL-v1.1.apk">Download</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap hero-grid">
+    <div>
+      <span class="badge" id="version-badge">Free · Open source · Android 7.0+</span>
+      <h1>Download videos and audio. <span>Right on your phone.</span></h1>
+      <p class="lead">Paste a link, pick a quality, download. Everything runs on your device: no server, no account, no ads.</p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="https://github.com/mrrwhoo1/MultiDL/releases/download/V1.1/MultiDL-v1.1.apk">⬇ Download the APK</a>
+        <a class="btn btn-ghost" href="https://github.com/mrrwhoo1/MultiDL">View on GitHub</a>
+      </div>
+      <p class="hero-note">Works with YouTube, Instagram, TikTok, Facebook, X, Twitch and over a thousand more sites.</p>
+    </div>
+    <div class="phones" aria-hidden="false">
+      <img class="phone one" src="screenshots/playlist.jpg" alt="MultiDL playlist pop-up with a tick box beside every video">
+      <img class="phone two" src="screenshots/home.jpg" alt="MultiDL home screen with the video link box and quality selector">
+    </div>
+  </div>
+</header>
+
+<section id="features">
+  <div class="wrap">
+    <div class="center">
+      <div class="eyebrow">Features</div>
+      <h2>Simple on the outside, powerful inside</h2>
+      <p class="lead">MultiDL is a friendly front end for yt-dlp and FFmpeg, bundled inside the app so there is nothing else to set up.</p>
+    </div>
+    <div class="grid three">
+      <div class="card"><div class="icon">🔗</div><h3>Paste and go</h3><p>Paste a link, choose a quality and tap Download. Files are saved to <strong>Downloads/MultiDL</strong>, named after the video.</p></div>
+      <div class="card"><div class="icon">🎚️</div><h3>Three quality modes</h3><p><strong>HD</strong> for the best picture, <strong>Data Saver</strong> for slow connections, and <strong>Audio</strong> to save a video as an MP3.</p></div>
+      <div class="card"><div class="icon">📃</div><h3>YouTube playlists</h3><p>Paste a playlist link and see every video in a list. Tick the ones you want, or download them all.</p></div>
+      <div class="card"><div class="icon">⏯️</div><h3>Queue, pause and resume</h3><p>Add as many downloads as you like. They run one at a time, and you can pause, resume or cancel any of them.</p></div>
+      <div class="card"><div class="icon">🔋</div><h3>Background downloads</h3><p>Leave the app and your downloads keep going, with a notification showing progress.</p></div>
+      <div class="card"><div class="icon">🔒</div><h3>Private by design</h3><p>No accounts, no ads and no tracking. The only network traffic is to the sites you download from.</p></div>
+      <div class="card"><div class="icon">▶️</div><h3>Play, rename, delete</h3><p>Tap a file to play it, and rename or delete it from the menu. Your list is still there after a reinstall.</p></div>
+      <div class="card"><div class="icon">💻</div><h3>Open source</h3><p>Licensed under GPL-3.0. Read the code, report a bug or send a pull request on GitHub.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="wrap">
+    <div class="center">
+      <div class="eyebrow">How it works</div>
+      <h2>Three taps from link to file</h2>
+    </div>
+    <div class="grid three">
+      <div class="card"><div class="step-num">1</div><h3>Copy a link</h3><p>Copy the address of a video from your browser or the app you are watching in.</p></div>
+      <div class="card"><div class="step-num">2</div><h3>Paste and choose</h3><p>Paste it into MultiDL and pick HD, Data Saver or Audio.</p></div>
+      <div class="card"><div class="step-num">3</div><h3>Download</h3><p>Watch the progress, then tap the finished file to play it. It is saved on your phone.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="screenshots">
+  <div class="center wrap">
+    <div class="eyebrow">Screenshots</div>
+    <h2>A quick look</h2>
+  </div>
+  <div class="shots">
+    <figure><img loading="lazy" src="screenshots/home.jpg" alt="Home screen with the video link box, quality selector, supported platforms and recent downloads"><figcaption>Home</figcaption></figure>
+    <figure><img loading="lazy" src="screenshots/playlist.jpg" alt="Playlist pop-up listing every video with tick boxes and a Download all button"><figcaption>Choose from a playlist</figcaption></figure>
+    <figure><img loading="lazy" src="screenshots/downloads.jpg" alt="Downloads screen with one running download and others waiting, with Pause and Cancel buttons"><figcaption>Queue with Pause and Cancel</figcaption></figure>
+    <figure><img loading="lazy" src="screenshots/all-downloads.jpg" alt="All downloads screen listing the saved files"><figcaption>All your downloads</figcaption></figure>
+    <figure><img loading="lazy" src="screenshots/settings.jpg" alt="Settings screen in MultiDL"><figcaption>Settings</figcaption></figure>
+  </div>
+</section>
+
+<section id="quality">
+  <div class="wrap">
+    <div class="center">
+      <div class="eyebrow">Quality modes</div>
+      <h2>Pick what suits your connection</h2>
+    </div>
+    <div class="grid three">
+      <div class="card"><span class="tag">Best quality</span><h3>HD</h3><p>The best video and the best audio available, merged into one file. Saved as <strong>.mkv</strong> (or the site’s original format).</p></div>
+      <div class="card"><span class="tag">Saves data</span><h3>Data Saver</h3><p>The smallest video with low-bitrate audio, for slow or limited data. “(Data Saver)” is added to the file name.</p></div>
+      <div class="card"><span class="tag">Sound only</span><h3>Audio</h3><p>Just the sound, converted to <strong>MP3 at 192 kbps</strong>.</p></div>
+    </div>
+    <p class="small center" style="margin-top:22px">A few older players can’t open .mkv files. VLC and most modern players can.</p>
+  </div>
+</section>
+
+<section id="sites">
+  <div class="wrap center">
+    <div class="eyebrow">Supported sites</div>
+    <h2>Over a thousand sites</h2>
+    <p class="lead">MultiDL works with any site that yt-dlp supports. These are the ones highlighted in the app:</p>
+    <div class="sites">
+      <span class="site">YouTube</span><span class="site">Instagram</span><span class="site">TikTok</span>
+      <span class="site">Facebook</span><span class="site">X (Twitter)</span><span class="site">Twitch</span>
+    </div>
+    <p class="small" style="margin-top:22px">Sites change their pages often, so one that works today can break until yt-dlp is updated. Private, friends-only and login-only videos can’t be downloaded.
+      <a href="https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md">See the full list</a>.</p>
+  </div>
+</section>
+
+<section id="install">
+  <div class="wrap">
+    <div class="center">
+      <div class="eyebrow">Install</div>
+      <h2>Install on Android</h2>
+      <p class="lead">MultiDL isn’t on the Play Store, so you install the APK file directly.</p>
+    </div>
+    <div class="grid four">
+      <div class="card"><div class="step-num">1</div><h3>Get the APK</h3><p>Open the <a href="https://github.com/mrrwhoo1/MultiDL/releases/latest">latest release</a> on your phone and download the .apk file under <strong>Assets</strong>.</p></div>
+      <div class="card"><div class="step-num">2</div><h3>Open it</h3><p>Open the downloaded file. If Android asks, allow your browser or file manager to <strong>install unknown apps</strong>.</p></div>
+      <div class="card"><div class="step-num">3</div><h3>Tap Install</h3><p>Android may warn you because the app isn’t from the Play Store. That is normal for apps installed this way.</p></div>
+      <div class="card"><div class="step-num">4</div><h3>Allow media access</h3><p>When asked, allow access to photos, videos and audio. It is only used to list the files MultiDL downloaded.</p></div>
+    </div>
+    <p class="small center" style="margin-top:22px">Requires Android 7.0 or newer on a 64-bit phone (arm64-v8a or x86_64), which is almost every modern phone.</p>
+
+    <div class="card" id="whatsnew">
+      <h3 id="whatsnew-title">What’s new</h3>
+      <ul id="whatsnew-list"></ul>
+    </div>
+  </div>
+</section>
+
+<section id="faq">
+  <div class="wrap">
+    <div class="center">
+      <div class="eyebrow">FAQ</div>
+      <h2>Questions people ask</h2>
+    </div>
+    <div class="faq">
+      <details><summary>Is MultiDL really free?</summary><p>Yes. There are no ads, no accounts and no payments. It is open source under the GPL-3.0 licence.</p></details>
+      <details><summary>Is it safe to install?</summary><p>The full source code is on GitHub for anyone to read. The app only asks for internet access and permission to list the media it saved. Android shows a warning for any app installed outside the Play Store.</p></details>
+      <details><summary>Where do my downloads go?</summary><p>Into the <strong>Downloads/MultiDL</strong> folder on your phone, named after the video. On Android 7 to 9 they are kept in the app’s own folder instead.</p></details>
+      <details><summary>Can it download private or login-only videos?</summary><p>No. Private, friends-only, group and age-gated videos need a login, which MultiDL doesn’t use.</p></details>
+      <details><summary>A site stopped working. What now?</summary><p>Sites change often. Usually it needs a newer yt-dlp, which arrives in the next app update. MultiDL tells you when a new version is out.</p></details>
+      <details><summary>How do I report a problem or suggest something?</summary><p>Use <strong>Settings → Send feedback</strong> in the app, or <a href="https://github.com/mrrwhoo1/MultiDL/issues">open an issue on GitHub</a>. Include your phone model, Android version and the error text if you can.</p></details>
+      <details><summary>Will there be a Linux or Windows version?</summary><p>A Linux desktop app is in development and a Windows build is planned for later.</p></details>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="cta">
+      <h2>Ready to try MultiDL?</h2>
+      <p class="lead" style="margin-inline:auto">Free, private and open source. It takes less than a minute to install.</p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="https://github.com/mrrwhoo1/MultiDL/releases/download/V1.1/MultiDL-v1.1.apk">⬇ Download the APK</a>
+        <a class="btn btn-ghost" href="https://github.com/mrrwhoo1/MultiDL">Star on GitHub</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <div class="foot-links">
+      <a href="https://github.com/mrrwhoo1/MultiDL">GitHub</a>
+      <a href="https://github.com/mrrwhoo1/MultiDL/releases">Releases</a>
+      <a href="https://github.com/mrrwhoo1/MultiDL/issues">Report an issue</a>
+      <a href="https://github.com/mrrwhoo1/MultiDL/blob/main/LICENSE">GPL-3.0 licence</a>
+    </div>
+    <p>MultiDL is a tool for saving media you have the right to download, such as your own uploads, public-domain or Creative Commons content, or content you have permission to keep. You are responsible for following the laws of your country and each site’s terms of service. MultiDL isn’t affiliated with YouTube, Instagram, TikTok, Facebook, X, Twitch or any other platform.</p>
+    <p>Built with <a href="https://github.com/yt-dlp/yt-dlp">yt-dlp</a>, <a href="https://ffmpeg.org/">FFmpeg</a> and <a href="https://chaquo.com/chaquopy/">Chaquopy</a>. © 2026 Maron H. Chilomo. Made by <a href="https://github.com/mrrwhoo1">mrrwhoo</a>.</p>
+  </div>
+</footer>
+
+<script>
+  // Shows the newest version and its release notes by reading version.json from GitHub,
+  // the same file the app checks for updates. If it can't be reached, the page just
+  // keeps its default text, so nothing breaks.
+  fetch("https://raw.githubusercontent.com/mrrwhoo1/MultiDL/main/version.json")
+    .then(function (response) { return response.json(); })
+    .then(function (info) {
+      if (info.versionName) {
+        document.getElementById("version-badge").textContent =
+          "Version " + info.versionName + " · Free · Open source · Android 7.0+";
+        document.getElementById("whatsnew-title").textContent =
+          "What’s new in " + info.versionName;
+      }
+      if (info.releaseNotes) {
+        var list = document.getElementById("whatsnew-list");
+        info.releaseNotes.split("\n").forEach(function (line) {
+          var text = line.replace(/^\s*[-•]\s*/, "").trim();
+          if (text) {
+            var item = document.createElement("li");
+            item.textContent = text;
+            list.appendChild(item);
+          }
+        });
+        document.getElementById("whatsnew").style.display = "block";
+      }
+    })
+    .catch(function () { /* keep the default text */ });
+</script>
+</body>
+</html>
