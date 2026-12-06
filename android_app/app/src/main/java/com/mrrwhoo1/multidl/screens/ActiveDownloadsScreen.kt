@@ -32,6 +32,8 @@ import androidx.compose.ui.unit.sp
 internal fun ActiveDownloadsScreen(
     downloads: List<DownloadItem>,
     onBack: () -> Unit,
+                                   // False when the phone has no internet. A notice is shown, and downloads wait.
+                                   isOnline: Boolean = true,
                                    onPause: (DownloadItem) -> Unit = {},
                                    onResume: (DownloadItem) -> Unit = {},
                                    onCancel: (DownloadItem) -> Unit = {}
@@ -72,6 +74,23 @@ internal fun ActiveDownloadsScreen(
             subtitle = if (unfinished.size == 1) "1 unfinished download" else "${unfinished.size} unfinished downloads",
                      onBack = onBack
         )
+
+        if (!isOnline) {
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = colors.panel.copy(alpha = 0.93f)
+            ) {
+                Text(
+                    text = "No internet connection. Downloads continue by themselves when it is back.",
+                     color = colors.muted,
+                     fontSize = 13.sp,
+                     modifier = Modifier.padding(12.dp)
+                )
+            }
+        }
 
         Spacer(modifier = Modifier.height(16.dp))
 

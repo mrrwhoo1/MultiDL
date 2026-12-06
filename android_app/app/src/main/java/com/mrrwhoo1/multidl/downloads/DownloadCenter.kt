@@ -2,6 +2,9 @@ package com.mrrwhoo1.multidl
 
 import android.content.ContentValues
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -14,6 +17,8 @@ import androidx.compose.runtime.setValue
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
 import java.io.File
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.concurrent.Executors
 
 /**
@@ -32,228 +37,459 @@ object DownloadCenter {
     private var started = false
     private lateinit var appContext: Context
 
-    private val mainHandler = Handler(Looper.getMainLooper())
+        private val mainHandler = Handler(Looper.getMainLooper())
 
-    // One download at a time: this thread runs the Python downloader.
-    private val executor = Executors.newSingleThreadExecutor()
+        // One download at a time: this thread runs the Python downloader.
+        private val executor = Executors.newSingleThreadExecutor()
 
-    // ---- What the screen reads. Compose redraws whenever these change. ----
+        // Saving the queue to disk, and cleaning up, happen on this thread so the screen
+        // never waits for them. One thread means saves happen in order: the last one wins.
+        private val saveExecutor = Executors.newSingleThreadExecutor()
 
-    /** Every download in the queue (waiting, running, paused, finished, failed). */
-    var queue by mutableStateOf<List<DownloadItem>>(emptyList())
+        // The saved queue lives in SharedPreferences (a small key/value file on the phone).
+        private const val QUEUE_PREFS = "multidl_queue_store"
+        private const val KEY_QUEUE = "unfinished_downloads"
+
+        // Internet: onlineNow is read by the download manager from any thread.
+        @Volatile private var onlineNow = true
+
+        // ---- What the screen reads. Compose redraws whenever these change. ----
+
+        /** Every download in the queue (waiting, running, paused, finished, failed). */
+        var queue by mutableStateOf<List<DownloadItem>>(emptyList())
         private set
 
-    /** The latest "Completed" / "Download failed: …" text for the message line. */
-    var lastMessage by mutableStateOf("")
+        /** The latest "Completed" / "Download failed: …" text for the message line. */
+        var lastMessage by mutableStateOf("")
         private set
 
-    /** Goes up by one every time lastMessage changes, so the screen can notice. */
-    var messageVersion by mutableIntStateOf(0)
+        /** Goes up by one every time lastMessage changes, so the screen can notice. */
+        var messageVersion by mutableIntStateOf(0)
         private set
 
-    /** Goes up by one every time a file is saved, so the screen reloads its file list. */
-    var filesVersion by mutableIntStateOf(0)
+        /** Goes up by one every time a file is saved, so the screen reloads its file list. */
+        var filesVersion by mutableIntStateOf(0)
         private set
 
-    /** Add, pause, resume and cancel downloads through this. */
-    lateinit var manager: MultiDLDownloadManager
+        /** True while the phone has working internet. The Downloads screen shows a notice when false. */
+        var isOnline by mutableStateOf(true)
         private set
 
-    /** Call once at app start. Calling it again does nothing. */
-    fun init(context: Context) {
-        if (started) return
-        started = true
-        appContext = context.applicationContext
+        /** Add, pause, resume and cancel downloads through this. */
+        lateinit var manager: MultiDLDownloadManager
+        private set
 
-        manager = MultiDLDownloadManager(
-            onQueueChanged = { updatedQueue -> handleQueueChanged(updatedQueue) },
-            onStartDownload = { item, onProgress, onComplete, onStopped ->
-                runDownload(item, onProgress, onComplete, onStopped)
-            },
-            onStopRequest = { id, reason -> sendStopRequest(id, reason) },
-            onDiscardPartial = { id -> discardPartialFiles(id) }
-        )
-    }
+        /** Call once at app start. Calling it again does nothing. */
+        fun init(context: Context) {
+            if (started) return
+                started = true
+                appContext = context.applicationContext
 
-    private fun postMessage(text: String) {
-        mainHandler.post {
-            lastMessage = text
-            messageVersion++
-        }
-    }
-
-    private fun handleQueueChanged(updatedQueue: List<DownloadItem>) {
-        mainHandler.post {
-            queue = updatedQueue
-
-            val activeDownload = updatedQueue.firstOrNull {
-                it.state == DownloadState.DOWNLOADING
-            }
-
-            // Keep Android from freezing the app while there is work to do.
-            val hasWork = updatedQueue.any {
-                it.state == DownloadState.QUEUED || it.state == DownloadState.DOWNLOADING
-            }
-
-            if (hasWork) {
-                val waiting = updatedQueue.count { it.state == DownloadState.QUEUED }
-                val text = when {
-                    activeDownload == null -> "Starting next download…"
-                    waiting > 0 -> "Downloading ${activeDownload.progress}% · $waiting waiting"
-                    else -> "Downloading ${activeDownload.progress}%"
-                }
-                DownloadService.show(appContext, text, activeDownload?.progress ?: -1)
-            } else {
-                DownloadService.stop(appContext)
-            }
-        }
-    }
-
-    /** Runs one download on the executor: Python downloads it, then it is saved to Downloads/MultiDL. */
-    private fun runDownload(
-        item: DownloadItem,
-        onProgress: (Int, String) -> Unit,
-        onComplete: (success: Boolean, title: String, error: String?) -> Unit,
-        onStopped: (reason: String) -> Unit
-    ) {
-        executor.execute {
-            try {
-                val python = Python.getInstance()
-                val downloader = python.getModule("android_download_handler")
-
-                val downloadDir = File(
-                    appContext.getExternalFilesDir(null),
-                    "MultiDL"
-                ).apply { mkdirs() }
-
-                val result: PyObject = downloader.callAttr(
-                    "download",
-                    item.format,
-                    item.url,
-                    object : DownloadProgressListener {
-                        override fun onProgress(percent: Int, status: String) {
-                            onProgress(percent, status)
-                        }
-                    },
-                    downloadDir.absolutePath,
-                    item.id
+                manager = MultiDLDownloadManager(
+                    onQueueChanged = { updatedQueue -> handleQueueChanged(updatedQueue) },
+                                                 onStartDownload = { item, onProgress, onComplete, onStopped ->
+                                                     runDownload(item, onProgress, onComplete, onStopped)
+                                                 },
+                                                 onStopRequest = { id, reason -> sendStopRequest(id, reason) },
+                                                 onDiscardPartial = { id -> discardPartialFiles(id) },
+                                                 isOnline = { onlineNow },
+                                                 onPersist = { unfinished -> saveQueue(unfinished) }
                 )
 
-                // Python reports "pause" or "cancel" here when the user stopped it.
-                val stopped = result.callAttr("get", "stopped", "")?.toString() ?: ""
-                if (stopped.isNotEmpty()) {
-                    onStopped(stopped)
-                    return@execute
+                // Find out if there is internet now, and keep watching it.
+                onlineNow = checkOnlineNow()
+                isOnline = onlineNow
+                startNetworkMonitor()
+
+                // Bring back what was unfinished the last time the app was open.
+                restoreQueue()
+        }
+
+        private fun postMessage(text: String) {
+            mainHandler.post {
+                lastMessage = text
+                messageVersion++
+            }
+        }
+
+        private fun handleQueueChanged(updatedQueue: List<DownloadItem>) {
+            mainHandler.post {
+                queue = updatedQueue
+
+                val activeDownload = updatedQueue.firstOrNull {
+                    it.state == DownloadState.DOWNLOADING
                 }
 
-                val success = result.callAttr("get", "success").toBoolean()
-                val title = result.callAttr("get", "title").toString()
-                val filePath = result.callAttr("get", "file_path").toString()
+                // Keep Android from freezing the app while there is work to do.
+                val hasWork = updatedQueue.any {
+                    it.state == DownloadState.QUEUED || it.state == DownloadState.DOWNLOADING
+                }
 
-                var savedToPublicDownloads = false
+                if (hasWork) {
+                    val waiting = updatedQueue.count { it.state == DownloadState.QUEUED }
+                    val text = when {
+                        activeDownload == null -> "Starting next download…"
+                        waiting > 0 -> "Downloading ${activeDownload.progress}% · $waiting waiting"
+                        else -> "Downloading ${activeDownload.progress}%"
+                    }
+                    DownloadService.show(appContext, text, activeDownload?.progress ?: -1)
+                } else {
+                    DownloadService.stop(appContext)
+                }
 
-                if (success && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    val sourceFile = File(filePath)
+                // Nothing unfinished left: remove any partial files that no download needs.
+                if (updatedQueue.none { it.isUnfinished() }) {
+                    cleanupLeftoverPartials()
+                }
+            }
+        }
 
-                    if (sourceFile.isFile) {
-                        val extension = sourceFile.extension.lowercase()
+        /** Runs one download on the executor: Python downloads it, then it is saved to Downloads/MultiDL. */
+        private fun runDownload(
+            item: DownloadItem,
+            onProgress: (Int, String) -> Unit,
+                                onComplete: (success: Boolean, title: String, error: String?) -> Unit,
+                                onStopped: (reason: String) -> Unit
+        ) {
+            executor.execute {
+                try {
+                    val python = Python.getInstance()
+                    val downloader = python.getModule("android_download_handler")
 
-                        val mimeType = when (extension) {
-                            "mp3" -> "audio/mpeg"
-                            "mp4", "m4v" -> "video/mp4"
-                            "mkv" -> "video/x-matroska"
-                            "webm" -> "video/webm"
-                            "m4a" -> "audio/mp4"
-                            "aac" -> "audio/aac"
-                            "opus", "ogg" -> "audio/ogg"
-                            "wav" -> "audio/wav"
-                            "flac" -> "audio/flac"
-                            else -> "application/octet-stream"
-                        }
+                    val downloadDir = File(
+                        appContext.getExternalFilesDir(null),
+                                           "MultiDL"
+                    ).apply { mkdirs() }
 
-                        val values = ContentValues().apply {
-                            put(MediaStore.MediaColumns.DISPLAY_NAME, sourceFile.name)
-                            put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
-                            put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/MultiDL")
-                            put(MediaStore.MediaColumns.IS_PENDING, 1)
-                        }
+                    val result: PyObject = downloader.callAttr(
+                        "download",
+                        item.format,
+                        item.url,
+                        object : DownloadProgressListener {
+                            override fun onProgress(percent: Int, status: String) {
+                                onProgress(percent, status)
+                            }
+                        },
+                        downloadDir.absolutePath,
+                        item.id
+                    )
 
-                        val resolver = appContext.contentResolver
-                        val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
-                        val uri = resolver.insert(collection, values)
+                    // Python reports "pause" or "cancel" here when the user stopped it.
+                    val stopped = result.callAttr("get", "stopped", "")?.toString() ?: ""
+                    if (stopped.isNotEmpty()) {
+                        onStopped(stopped)
+                        return@execute
+                    }
 
-                        if (uri != null) {
-                            try {
-                                val output = resolver.openOutputStream(uri)
+                    val success = result.callAttr("get", "success").toBoolean()
+                    val title = result.callAttr("get", "title").toString()
+                    val filePath = result.callAttr("get", "file_path").toString()
+
+                    var savedToPublicDownloads = false
+
+                    if (success && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        val sourceFile = File(filePath)
+
+                        if (sourceFile.isFile) {
+                            val extension = sourceFile.extension.lowercase()
+
+                            val mimeType = when (extension) {
+                                "mp3" -> "audio/mpeg"
+                                "mp4", "m4v" -> "video/mp4"
+                                "mkv" -> "video/x-matroska"
+                                "webm" -> "video/webm"
+                                "m4a" -> "audio/mp4"
+                                "aac" -> "audio/aac"
+                                "opus", "ogg" -> "audio/ogg"
+                                "wav" -> "audio/wav"
+                                "flac" -> "audio/flac"
+                                else -> "application/octet-stream"
+                            }
+
+                            val values = ContentValues().apply {
+                                put(MediaStore.MediaColumns.DISPLAY_NAME, sourceFile.name)
+                                put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                                put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/MultiDL")
+                                put(MediaStore.MediaColumns.IS_PENDING, 1)
+                            }
+
+                            val resolver = appContext.contentResolver
+                            val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+                            val uri = resolver.insert(collection, values)
+
+                            if (uri != null) {
+                                try {
+                                    val output = resolver.openOutputStream(uri)
                                     ?: throw java.io.IOException(
                                         "Could not open destination file."
                                     )
 
-                                output.use { destination ->
-                                    sourceFile.inputStream().use { input ->
-                                        input.copyTo(destination)
+                                    output.use { destination ->
+                                        sourceFile.inputStream().use { input ->
+                                            input.copyTo(destination)
+                                        }
                                     }
-                                }
 
-                                val completedValues = ContentValues().apply {
-                                    put(MediaStore.MediaColumns.IS_PENDING, 0)
-                                }
+                                    val completedValues = ContentValues().apply {
+                                        put(MediaStore.MediaColumns.IS_PENDING, 0)
+                                    }
 
-                                resolver.update(uri, completedValues, null, null)
-                                savedToPublicDownloads = true
-                            } catch (e: Exception) {
-                                resolver.delete(uri, null, null)
-                                throw e
+                                    resolver.update(uri, completedValues, null, null)
+                                    savedToPublicDownloads = true
+                                } catch (e: Exception) {
+                                    resolver.delete(uri, null, null)
+                                    throw e
+                                }
                             }
                         }
                     }
-                }
 
-                if (savedToPublicDownloads) {
-                    mainHandler.post { filesVersion++ }
-                    postMessage("Completed")
-                    onComplete(true, title, null)
-                } else {
-                    // When Python fails it puts the real reason in "title".
-                    val error = if (!success && title.isNotBlank()) {
-                        title
+                    if (savedToPublicDownloads) {
+                        mainHandler.post { filesVersion++ }
+                        postMessage("Completed")
+                        onComplete(true, title, null)
+                    } else if (!success && looksLikeNetworkProblem(title)) {
+                        // Not a real failure: the connection dropped. The partial file is kept
+                        // and the download is paused instead of showing a scary error.
+                        if (onlineNow) {
+                            postMessage("Connection problem. Open Downloads and tap Resume to try again.")
+                            onStopped("connection")
+                        } else {
+                            postMessage("No internet. Downloads will continue by themselves when it is back.")
+                            onStopped("network")
+                        }
                     } else {
-                        "Couldn't save the downloaded file to Downloads/MultiDL."
+                        // When Python fails it puts the real reason in "title".
+                        val error = if (!success && title.isNotBlank()) {
+                            title
+                        } else {
+                            "Couldn't save the downloaded file to Downloads/MultiDL."
+                        }
+                        postMessage("Download failed: $error")
+                        onComplete(false, title, error)
                     }
+                } catch (e: Exception) {
+                    val error = e.message ?: "Could not start Python downloader."
                     postMessage("Download failed: $error")
-                    onComplete(false, title, error)
+                    onComplete(false, "", error)
                 }
-            } catch (e: Exception) {
-                val error = e.message ?: "Could not start Python downloader."
-                postMessage("Download failed: $error")
-                onComplete(false, "", error)
             }
         }
-    }
 
-    // The executor is busy downloading, so stop requests are sent to Python
-    // from their own short-lived thread.
-    private fun sendStopRequest(id: String, reason: String) {
-        Thread {
+        /**
+         * True if an error message looks like a connection problem (no internet, timeout,
+         * connection reset…) rather than something wrong with the video itself.
+         */
+        fun looksLikeNetworkProblem(text: String): Boolean {
+            val lower = text.lowercase()
+
+            return listOf(
+                "urlopen error",
+                "name resolution",
+                "name or service not known",
+                "no address associated",
+                "failed to resolve",
+                "getaddrinfo",
+                "network is unreachable",
+                "timed out",
+                "timeout",
+                "connection reset",
+                "connection aborted",
+                "connection refused",
+                "connection broken",
+                "remote end closed",
+                "incompleteread",
+                "transporterror",
+                "software caused connection abort",
+                "errno 101",
+                "errno 104",
+                "errno 110",
+                "errno 111"
+            ).any { lower.contains(it) }
+        }
+
+        // ---- Internet watching ----
+
+        private fun checkOnlineNow(): Boolean {
+            val manager = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val network = manager.activeNetwork ?: return false
+            val capabilities = manager.getNetworkCapabilities(network) ?: return false
+
+            // VALIDATED means Android checked that the internet really works, not only that
+            // Wi-Fi or mobile data is switched on (so a Wi-Fi with no internet counts as offline).
+            return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        }
+
+        // When the phone switches from Wi-Fi to mobile data there is a split second with no
+        // network. Waiting 3 seconds before calling it "offline" avoids pausing for that.
+        private val declareOffline = Runnable {
+            onlineNow = false
+            isOnline = false
+            manager.onNetworkLost()
+        }
+
+        private fun handleOnlineChanged(online: Boolean) {
+            mainHandler.post {
+                if (online) {
+                    mainHandler.removeCallbacks(declareOffline)
+
+                    if (!onlineNow) {
+                        onlineNow = true
+                        isOnline = true
+                        manager.onNetworkBack()
+                    }
+                } else if (onlineNow) {
+                    mainHandler.removeCallbacks(declareOffline)
+                    mainHandler.postDelayed(declareOffline, 3000)
+                }
+            }
+        }
+
+        private fun startNetworkMonitor() {
             try {
-                Python.getInstance()
+                val connectivity = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+
+                connectivity.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                    override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                        handleOnlineChanged(
+                            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                        )
+                    }
+
+                    override fun onLost(network: Network) {
+                        handleOnlineChanged(false)
+                    }
+                })
+            } catch (e: Exception) {
+                Log.w("MultiDL", "Could not watch the internet connection: ${e.message}")
+            }
+        }
+
+        // ---- Saving and restoring the queue ----
+
+        /** Saves the unfinished downloads, so they come back if the app is closed. */
+        private fun saveQueue(unfinished: List<DownloadItem>) {
+            saveExecutor.execute {
+                try {
+                    val array = JSONArray()
+
+                    unfinished.forEach { item ->
+                        // A download that was running, waiting or stopped by the internet is
+                        // saved as "waiting". Only one the person paused stays paused.
+                        val pausedByPerson = item.state == DownloadState.PAUSED && !item.pausedByNetwork
+
+                        array.put(
+                            JSONObject().apply {
+                                put("id", item.id)
+                                put("url", item.url)
+                                put("format", item.format)
+                                put("title", item.title)
+                                put("progress", item.progress)
+                                put("paused", pausedByPerson)
+                            }
+                        )
+                    }
+
+                    appContext.getSharedPreferences(QUEUE_PREFS, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_QUEUE, array.toString())
+                    .apply()
+                } catch (e: Exception) {
+                    Log.w("MultiDL", "Could not save the download queue: ${e.message}")
+                }
+            }
+        }
+
+        /** Puts back the downloads saved by saveQueue(). Called once when the app starts. */
+        private fun restoreQueue() {
+            val restored = mutableListOf<DownloadItem>()
+
+            try {
+                val raw = appContext.getSharedPreferences(QUEUE_PREFS, Context.MODE_PRIVATE)
+                .getString(KEY_QUEUE, null)
+
+                if (!raw.isNullOrBlank()) {
+                    val array = JSONArray(raw)
+
+                    for (i in 0 until array.length()) {
+                        val saved = array.getJSONObject(i)
+                        val pausedByPerson = saved.optBoolean("paused")
+
+                        restored.add(
+                            DownloadItem(
+                                id = saved.getString("id"),
+                                         url = saved.getString("url"),
+                                         format = saved.getString("format"),
+                                             title = saved.optString("title", ""),
+                                         progress = saved.optInt("progress", 0),
+                                         status = if (pausedByPerson) "Paused" else "Queued",
+                                         state = if (pausedByPerson) DownloadState.PAUSED else DownloadState.QUEUED
+                            )
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w("MultiDL", "Could not read the saved download queue: ${e.message}")
+            }
+
+            if (restored.isEmpty()) {
+                cleanupLeftoverPartials()
+            } else {
+                manager.restore(restored)
+            }
+        }
+
+        /**
+         * Deletes partial download files that nothing needs any more (for example, after a
+         * paused download from before the app was closed was cancelled). Only runs when no
+         * download is unfinished, and only touches files older than a minute.
+         */
+        private fun cleanupLeftoverPartials() {
+            saveExecutor.execute {
+                try {
+                    val folder = File(appContext.getExternalFilesDir(null), "MultiDL")
+                    val cutoff = System.currentTimeMillis() - 60_000
+
+                    folder.listFiles()?.forEach { file ->
+                        val isPartial = file.name.endsWith(".part") ||
+                        file.name.contains(".part-Frag") ||
+                        file.name.endsWith(".ytdl")
+
+                        if (file.isFile && isPartial && file.lastModified() < cutoff) {
+                            file.delete()
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.w("MultiDL", "Could not clean up partial files: ${e.message}")
+                }
+            }
+        }
+
+        // The executor is busy downloading, so stop requests are sent to Python
+        // from their own short-lived thread.
+        private fun sendStopRequest(id: String, reason: String) {
+            Thread {
+                try {
+                    Python.getInstance()
                     .getModule("android_download_handler")
                     .callAttr("request_stop", id, reason)
-            } catch (e: Exception) {
-                Log.w("MultiDL", "Could not send stop request: ${e.message}")
-            }
-        }.start()
-    }
+                } catch (e: Exception) {
+                    Log.w("MultiDL", "Could not send stop request: ${e.message}")
+                }
+            }.start()
+        }
 
-    private fun discardPartialFiles(id: String) {
-        Thread {
-            try {
-                Python.getInstance()
+        private fun discardPartialFiles(id: String) {
+            Thread {
+                try {
+                    Python.getInstance()
                     .getModule("android_download_handler")
                     .callAttr("discard_partial", id)
-            } catch (e: Exception) {
-                Log.w("MultiDL", "Could not discard partial files: ${e.message}")
-            }
-        }.start()
-    }
+                } catch (e: Exception) {
+                    Log.w("MultiDL", "Could not discard partial files: ${e.message}")
+                }
+            }.start()
+        }
 }
