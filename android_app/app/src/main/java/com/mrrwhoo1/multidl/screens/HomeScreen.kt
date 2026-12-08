@@ -1,6 +1,7 @@
 package com.mrrwhoo1.multidl
 
 import android.net.Uri
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -12,7 +13,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -21,6 +21,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -30,25 +31,24 @@ import androidx.compose.ui.unit.sp
 internal fun HomeScreen(
     url: String,
     onUrlChange: (String) -> Unit,
-                       selectedFormat: String,
-                       onFormatSelected: (String) -> Unit,
-                       files: List<DownloadedMedia>,
-                       isDownloading: Boolean,
-                       queuedDownloads: Int,
-                       downloadProgress: Int,
-                       downloadStatus: String,
-                       message: String,
-                       onOpenFile: (DownloadedMedia) -> Unit,
-                       onDeleteFile: (DownloadedMedia) -> Unit,
-                       onRenameFile: (DownloadedMedia, String) -> Unit,
-                       onViewAll: () -> Unit,
-                       unfinishedDownloads: Int,
-                       onOpenDownloads: () -> Unit,
-                       onOpenSettings: () -> Unit,
-                       onDownload: () -> Unit
+                        selectedFormat: String,
+                        onFormatSelected: (String) -> Unit,
+                        files: List<DownloadedMedia>,
+                        isDownloading: Boolean,
+                        queuedDownloads: Int,
+                        downloadProgress: Int,
+                        downloadStatus: String,
+                        message: String,
+                        onOpenFile: (DownloadedMedia) -> Unit,
+                        onDeleteFile: (DownloadedMedia) -> Unit,
+                        onRenameFile: (DownloadedMedia, String) -> Unit,
+                        onViewAll: () -> Unit,
+                        unfinishedDownloads: Int,
+                        onOpenDownloads: () -> Unit,
+                        onOpenSettings: () -> Unit,
+                        onDownload: () -> Unit
 ) {
     val colors = LocalAppColors.current
-    var dropdownExpanded by remember { mutableStateOf(false) }
     val formats = listOf("HD", "Data Saver", "Audio")
 
     Column(
@@ -174,36 +174,59 @@ internal fun HomeScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            Box {
-                OutlinedButton(
-                    onClick = { dropdownExpanded = true },
-                    modifier = Modifier.fillMaxWidth(),
-                               shape = RoundedCornerShape(12.dp),
-                               colors = ButtonDefaults.outlinedButtonColors(
-                                   contentColor = colors.text,
-                                   containerColor = colors.panel.copy(alpha = 0.95f)
-                               )
-                ) {
-                    Text(selectedFormat, modifier = Modifier.weight(1f))
-                    Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                         contentDescription = "Select download quality"
-                    )
-                }
+            // The three quality options are always visible, so one tap picks the right one.
+            // The selected option gets an accent border and a tinted background.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                formats.forEach { format ->
+                    val selected = format == selectedFormat
+                    val shape = RoundedCornerShape(12.dp)
 
-                DropdownMenu(
-                    expanded = dropdownExpanded,
-                    onDismissRequest = { dropdownExpanded = false },
-                    modifier = Modifier.background(colors.panel)
-                ) {
-                    formats.forEach { format ->
-                        DropdownMenuItem(
-                            text = { Text(format, color = colors.text) },
-                                         onClick = {
-                                             onFormatSelected(format)
-                                             dropdownExpanded = false
-                                         }
-                        )
+                    Surface(
+                        modifier = Modifier
+                        .weight(1f)
+                        .clip(shape)
+                        .clickable { onFormatSelected(format) },
+                            shape = shape,
+                            color = if (selected) {
+                                colors.accent.copy(alpha = 0.18f)
+                            } else {
+                                colors.panel.copy(alpha = 0.95f)
+                            },
+                            border = BorderStroke(
+                                width = if (selected) 2.dp else 1.dp,
+                                                  color = if (selected) colors.accent else colors.border.copy(alpha = 0.6f)
+                            )
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
+                               horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = format,
+                                 color = colors.text,
+                                 fontWeight = FontWeight.SemiBold,
+                                 fontSize = 15.sp,
+                                 maxLines = 1
+                            )
+
+                            Spacer(modifier = Modifier.height(2.dp))
+
+                            // A few words under each name, so it is clear which one to pick.
+                            Text(
+                                text = when (format) {
+                                    "HD" -> "Best quality"
+                                    "Data Saver" -> "Smaller file"
+                                    else -> "MP3 sound only"
+                                },
+                                 color = colors.muted,
+                                 fontSize = 11.sp,
+                                 textAlign = TextAlign.Center,
+                                 maxLines = 2
+                            )
+                        }
                     }
                 }
             }
