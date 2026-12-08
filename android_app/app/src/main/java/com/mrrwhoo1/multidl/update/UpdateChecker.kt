@@ -53,6 +53,9 @@ object UpdateChecker {
             val latestVersionCode = json.getInt("versionCode")
             val versionName = json.getString("versionName")
             val downloadUrl = json.getString("downloadUrl")
+            // Optional: the website page to send people to. Older versions of the app
+            // do not know about this field and simply ignore it.
+            val downloadPage = json.optString("downloadPage", "")
             val releaseNotes = json.optString("releaseNotes", "")
 
             if (latestVersionCode <= currentVersionCode) {
@@ -63,10 +66,18 @@ object UpdateChecker {
                 return null
             }
 
+            // Prefer the website, but only when it is exactly my own verce; site. Anything else
+            // (or no downloadPage at all) falls back to the GitHub release link.
+            val linkToOpen = if (downloadPage.isNotBlank() && isOfficialSiteUrl(downloadPage)) {
+                downloadPage
+            } else {
+                downloadUrl
+            }
+
             UpdateInfo(
                 versionCode = latestVersionCode,
                 versionName = versionName,
-                downloadUrl = downloadUrl,
+                downloadUrl = linkToOpen,
                 releaseNotes = releaseNotes
             )
         } catch (_: Exception) {
@@ -89,6 +100,25 @@ object UpdateChecker {
         verifier.update(metadata)
 
         return verifier.verify(signatureBytes)
+    }
+
+    // Only the MultiDL website is allowed: https, that exact address, no extras.
+    // Even though version.json is signed, this keeps the update button from ever
+    // opening an unexpected site.
+    private fun isOfficialSiteUrl(value: String): Boolean {
+        return try {
+            val uri = URI(value)
+
+            uri.scheme == "https" &&
+            uri.host == "multidl-website.vercel.app" &&
+            uri.rawUserInfo == null &&
+            uri.port == -1 &&
+            uri.rawQuery == null &&
+            uri.rawFragment == null &&
+            (uri.path == "" || uri.path == "/")
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun isOfficialReleaseUrl(value: String): Boolean {
