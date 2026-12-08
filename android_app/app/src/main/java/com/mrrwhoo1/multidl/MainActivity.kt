@@ -91,6 +91,11 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
+            // The colour theme (Indigo, Orange, Green…) is separate from light/dark.
+            var accentTheme by remember {
+                mutableStateOf(AccentTheme.fromSaved(prefs.getString(KEY_ACCENT_THEME, null)))
+            }
+
             // isSystemInDarkTheme() is the phone's current setting, and it updates by itself.
             val isDark = when (themeMode) {
                 ThemeMode.LIGHT -> false
@@ -98,12 +103,17 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
             }
 
-            MultiDLTheme(isDark = isDark) {
+            MultiDLTheme(isDark = isDark, accentTheme = accentTheme) {
                 MultiDLScreen(
                     themeMode = themeMode,
                     onThemeModeChange = { newMode ->
                         themeMode = newMode
                         prefs.edit().putString(KEY_THEME_MODE, newMode.saved).apply()
+                    },
+                    accentTheme = accentTheme,
+                    onAccentThemeChange = { newTheme ->
+                        accentTheme = newTheme
+                        prefs.edit().putString(KEY_ACCENT_THEME, newTheme.saved).apply()
                     }
                 )
                 //update pop up AletDialog window

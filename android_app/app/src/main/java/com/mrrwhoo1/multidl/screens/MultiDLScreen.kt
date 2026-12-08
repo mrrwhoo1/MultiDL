@@ -42,7 +42,9 @@ import java.util.concurrent.Executors
 @Composable
 internal fun MultiDLScreen(
     themeMode: ThemeMode,
-    onThemeModeChange: (ThemeMode) -> Unit
+    onThemeModeChange: (ThemeMode) -> Unit,
+    accentTheme: AccentTheme,
+    onAccentThemeChange: (AccentTheme) -> Unit
 ) {
     var url by remember { mutableStateOf("") }
     var selectedFormat by remember { mutableStateOf("HD") }
@@ -558,6 +560,8 @@ internal fun MultiDLScreen(
             Screen.Settings -> SettingsScreen(
                 themeMode = themeMode,
                 onThemeModeChange = onThemeModeChange,
+                accentTheme = accentTheme,
+                onAccentThemeChange = onAccentThemeChange,
                 onOpenAbout = { screen = Screen.About },
                 onOpenLicences = { screen = Screen.Licences },
                 onSendFeedback = { sendFeedbackEmail() },

@@ -57,8 +57,13 @@ internal val LightPalette = AppColors(
 internal val LocalAppColors = staticCompositionLocalOf { DarkPalette }
 
 @Composable
-internal fun MultiDLTheme(isDark: Boolean, content: @Composable () -> Unit) {
-    val palette = if (isDark) DarkPalette else LightPalette
+internal fun MultiDLTheme(
+    isDark: Boolean,
+    accentTheme: AccentTheme = AccentTheme.INDIGO,
+    content: @Composable () -> Unit
+) {
+    // Light or dark decides the brightness, the colour theme decides the hue.
+    val palette = accentTheme.palette(isDark)
 
     // Dark status-bar icons on the light theme, light icons on the dark theme.
     val view = LocalView.current
