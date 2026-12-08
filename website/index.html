@@ -128,7 +128,7 @@
     scroll-snap-type: x mandatory; -webkit-overflow-scrolling: touch;
   }
   .shots figure { margin: 0; flex: 0 0 auto; scroll-snap-align: center; width: 230px; }
-  .shots img { border-radius: 26px; border: 1px solid var(--border); box-shadow: var(--shadow); }
+  .shots img { width: 100%; height: auto; border-radius: 26px; border: 1px solid var(--border); box-shadow: var(--shadow); background: var(--panel); }\n  .shots figure img:not([src]) { min-height: 200px; }
   .shots figcaption { text-align: center; color: var(--muted); font-size: 0.9rem; margin-top: 12px; }
   @media (min-width: 1200px) { .shots { justify-content: center; } }
 
@@ -199,8 +199,8 @@
       <p class="hero-note">Works with YouTube, Instagram, TikTok, Facebook, X, Twitch and over a thousand more sites.</p>
     </div>
     <div class="phones" aria-hidden="false">
-      <img class="phone one" src="screenshots/playlist.jpg" alt="MultiDL playlist pop-up with a tick box beside every video">
-      <img class="phone two" src="screenshots/home.jpg" alt="MultiDL home screen with the video link box and quality selector">
+      <img class="phone one" loading="eager" src="screenshots/playlist_.jpg" alt="MultiDL playlist screen showing videos available to download">
+      <img class="phone two" loading="eager" src="screenshots/home.jpg" alt="MultiDL home screen with the video link box and quality selector">
     </div>
   </div>
 </header>
@@ -245,12 +245,12 @@
     <h2>A quick look</h2>
   </div>
   <div class="shots">
-    <figure><img loading="lazy" src="screenshots/playlist_.jpg" alt="MultiDL YouTube playlist screen showing available videos and selection options"><figcaption>YouTube playlist downloads</figcaption></figure>
-    <figure><img loading="lazy" src="screenshots/home.jpg" alt="Home screen with the video link box, quality selector, supported platforms and recent downloads"><figcaption>Home</figcaption></figure>
-    <figure><img loading="lazy" src="screenshots/playlist.jpg" alt="Playlist pop-up listing every video with tick boxes and a Download all button"><figcaption>Choose from a playlist</figcaption></figure>
+    <figure><img loading="lazy" src="screenshots/home.jpg" alt="MultiDL home screen with the video link box, quality selector, supported platforms and recent downloads"><figcaption>Home</figcaption></figure>
+    <figure><img loading="lazy" src="screenshots/playlist_.jpg" alt="MultiDL YouTube playlist screen showing videos available to download"><figcaption>YouTube playlist downloads</figcaption></figure>
     <figure><img loading="lazy" src="screenshots/downloads.jpg" alt="Downloads screen with one running download and others waiting, with Pause and Cancel buttons"><figcaption>Queue with Pause and Cancel</figcaption></figure>
-    <figure><img loading="lazy" src="screenshots/all-downloads.jpg" alt="All downloads screen listing the saved files"><figcaption>All your downloads</figcaption></figure>
-    <figure><img loading="lazy" src="screenshots/settings.jpg" alt="Settings screen in MultiDL"><figcaption>Settings</figcaption></figure>
+    <figure><img loading="lazy" src="screenshots/offline.jpg" alt="Downloads screen showing a download paused because there is no internet connection"><figcaption>Handles lost connections</figcaption></figure>
+    <figure><img loading="lazy" src="screenshots/all-downloads.jpg" alt="All downloads screen listing saved files"><figcaption>All your downloads</figcaption></figure>
+    <figure><img loading="lazy" src="screenshots/settings.jpg" alt="MultiDL settings screen"><figcaption>Settings</figcaption></figure>
   </div>
 </section>
 
@@ -296,7 +296,7 @@
       <div class="card"><div class="step-num">3</div><h3>Tap Install</h3><p>Android may warn you because the app isn’t from the Play Store. That is normal for apps installed this way.</p></div>
       <div class="card"><div class="step-num">4</div><h3>Allow media access</h3><p>When asked, allow access to photos, videos and audio. It is only used to list the files MultiDL downloaded.</p></div>
     </div>
-    <p class="small center" style="margin-top:22px">Requires Android 7.0 or newer on a 64-bit phone arm64-v8a, which is almost every modern phone.</p>
+    <p class="small center" style="margin-top:22px">Requires Android 7.0 or newer on a 64-bit ARM phone (arm64-v8a).</p>
 
     <div class="card" id="whatsnew">
       <h3 id="whatsnew-title">What’s new</h3>
