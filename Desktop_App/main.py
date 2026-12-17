@@ -11,11 +11,13 @@ Images (the platform logos) are referenced exactly like before, by file name
 """
 
 import hashlib
+import ipaddress
 import json
 import os
 import shutil
 import subprocess
 import sys
+import urllib.parse
 import urllib.request
 import webbrowser
 
@@ -516,6 +518,44 @@ class MultiDL:
         )
 
     # ------------------------------------------------------------------
+    # URL validation
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _is_safe_download_url(url):
+        """Allow only normal public http(s) URLs for download requests."""
+        if not isinstance(url, str):
+            return False
+        url = url.strip()
+        if not url or len(url) > 2048 or any(ch.isspace() for ch in url):
+            return False
+        try:
+            parsed = urllib.parse.urlsplit(url)
+        except Exception:
+            return False
+        if parsed.scheme not in ("http", "https"):
+            return False
+        if not parsed.netloc or parsed.hostname is None:
+            return False
+        if parsed.username or parsed.password:
+            return False
+        host = parsed.hostname.strip().lower().rstrip(".")
+        if not host or host == "localhost" or host.endswith(".localhost"):
+            return False
+        try:
+            ip = ipaddress.ip_address(host)
+        except ValueError:
+            # Domain name: require a dotted/explicit host-like value.
+            return "." in host
+        return not (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_reserved
+            or ip.is_unspecified
+        )
+
+    # ------------------------------------------------------------------
     # dialogs
     # ------------------------------------------------------------------
     def _dialog_button(self, label, on_click):
@@ -593,7 +633,7 @@ class MultiDL:
         if not submitted_url:
             self._set_message("Enter a video URL first.")
             return
-        if not submitted_url.startswith(("https://", "http://")):
+        if not self._is_safe_download_url(submitted_url):
             self._set_message("Enter a valid URL starting with http:// or https://.")
             return
         if self.is_downloading:
@@ -614,7 +654,9 @@ class MultiDL:
         def worker():
             success, detail = False, ""
             try:
-                result = download(quality, submitted_url, on_progress)
+                result = download(
+                    quality, submitted_url, on_progress, output_path=DOWNLOAD_DIR
+                )
                 success = bool(result and result.get("success"))
                 detail = (result or {}).get("title", "")
             except Exception as e:  # noqa: BLE001
@@ -641,9 +683,15 @@ class MultiDL:
         elif detail.startswith(FFMPEG_MISSING[:20]):
             self.message = detail  # the one failure the user can fix themselves
         else:
-            self.message = (
-                "Couldn't complete the download. Check the link and try again."
-            )
+            detail_text = " ".join(str(detail).split())
+            if len(detail_text) > 350:
+                detail_text = detail_text[:347] + "..."
+            if detail_text:
+                self.message = f"Couldn't complete the download: {detail_text}"
+            else:
+                self.message = (
+                    "Couldn't complete the download. Check the link and try again."
+                )
         if self.screen in ("home", "all"):
             self.render()
         else:

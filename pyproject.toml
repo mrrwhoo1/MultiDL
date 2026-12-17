@@ -1,15 +1,15 @@
 [project]
-name = "universaldownloader"
-version = "0.1.0"
-description = ""
+name = "multidl"
+version = "1.0"
+description = "Free video and audio downloader (desktop prototype)"
 readme = "README.md"
 requires-python = ">=3.10"
 authors = [
-    { name = "Flet developer", email = "you@example.com" }
+    { name = "mrrwhoo" }
 ]
 dependencies = [
-    "flet>=0.84.0",
-    "yt-dlp"
+    "flet>=1.0,<2",
+    "yt-dlp>=2025.1.1,<2026"
 ]
 
 [dependency-groups]
@@ -21,10 +21,10 @@ dev = [
 
 [tool.flet]
 desktop_flavor = "light"
-org = "com.mycompany"
-product = "universaldownloader"
-company = "Flet"
-copyright = "Copyright (C) 2023-2026 by Flet"
+org = "com.mrrwhoo1.multidl"
+product = "MultiDL"
+company = "mrrwhoo"
+copyright = "Copyright (C) 2026 Maron H. Chilomo"
 
 [tool.flet.app]
-path = "src"
+path = "Desktop_App"

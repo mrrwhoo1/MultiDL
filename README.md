@@ -66,7 +66,7 @@ The project started as a Python desktop app and is now growing into a family of 
 ## Features
 
 - Download video and audio from the sites supported by [yt-dlp](https://github.com/yt-dlp/yt-dlp) (see [Supported sites](#supported-sites)).
-- Three quality modes: **HD**, **Data Saver** and **Audio (MP3)**. .
+- Three quality modes: **HD**, **Data Saver** and **Audio (MP3)**.
 - Runs entirely on your phone. No server, no account, no ads.
 - Live progress bar while a download is running.
 - Files are saved to `Downloads/MultiDL` and named after the video title.
@@ -179,13 +179,13 @@ $ANDROID_HOME/build-tools/<version>/apksigner sign \
 
 **Good to know**
 
-- Only `arm64-v8a` and `x86_64` are built (the FFmpeg library has no 32-bit build), and the minimum is Android 7.0 (API 24).
+- Only `arm64-v8a` is built (the FFmpeg library has no 32-bit build), and the minimum is Android 7.0 (API 24).
 - yt-dlp is installed with `pip` at build time without a pinned version, so each build bundles the newest yt-dlp. Pin it in `app/build.gradle.kts` (for example `install("yt-dlp==<version>")`) if you need reproducible builds.
-- The app is a single `MainActivity.kt` (screens and UI), `UpdateChecker.kt` (update notice), `FfmpegBridge.kt` (lets Python call FFmpeg) and `android_download_handler.py` (the yt-dlp download logic), under `android_app/app/src/main/`.
+- The Android source is under `android_app/app/src/main/java/com/mrrwhoo1/multidl/`: `MainActivity.kt` (entry point), `screens/MultiDLScreen.kt` and `screens/` (Compose UI), `downloads/DownloadCenter.kt`, `downloads/DownloadManager.kt`, `downloads/DownloadService.kt`, `downloads/FfmpegBridge.kt` and `downloads/BatteryOptimization.kt` (download and system integration), `update/UpdateChecker.kt` (signed update checks), `theme/` (theming), and the Python handler at `android_app/app/src/main/python/android_download_handler.py`.
 
 ## Run the PC prototype (Python and Flet)
 
-The first version of MultiDL is a desktop app written in Python with [Flet](https://flet.dev). It still works and lives in [`src/`](src/), but it will be replaced by the Flutter desktop app (see the [Roadmap](#roadmap)). It currently targets Linux (opening a finished download uses `xdg-open`).
+The first version of MultiDL is a desktop app written in Python with [Flet](https://flet.dev). It still works and lives in [`Desktop_App/`](Desktop_App/), but it will be replaced by the Flutter desktop app (see the [Roadmap](#roadmap)). It currently targets Linux (opening a finished download uses `xdg-open`).
 
 **You need** Python 3.10 or newer and **FFmpeg** installed (yt-dlp uses it to merge video and audio and to make MP3 files).
 
@@ -198,9 +198,9 @@ cd MultiDL
 
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r src/requirements.txt
+pip install -r Desktop_App/requirements.txt
 
-cd src
+cd Desktop_App
 python main.py
 ```
 
@@ -223,10 +223,12 @@ Ideas and requests are welcome: please [open an issue](https://github.com/mrrwho
 
 This section is for maintainers. The app finds out about new versions by reading [`version.json`](version.json) from the `main` branch.
 
-1. Increase `versionCode` (a whole number that always goes up) and `versionName` in `android_app/app/build.gradle.kts`.
+1. Increase `versionCode` (a whole number that always goes up) and `versionName` in `android_app/app/build.gradle.kts`, and keep them in sync with `version.json`.
 2. Build and sign the release APK (see [Build from source](#build-from-source-android)).
 3. Create a GitHub Release (for example the tag `v1.1`) and attach the signed APK.
-4. Edit `version.json` with the same `versionCode` and `versionName`, new `releaseNotes`, and a `downloadUrl` that starts with `https://github.com/` (the app ignores any other address). Push it to `main` **after** the release exists, because that push is what triggers the update notice.
+4. Edit `version.json` with the same `versionCode` and `versionName`, new `releaseNotes`, and a `downloadUrl` that starts with `https://github.com/` (the app ignores any other address).
+5. Regenerate `version.json.sig` and `version.json.sig.b64` with the release private key after every `version.json` change. Android update checks silently ignore an update when the signature does not match the published file.
+6. Push the updated version metadata to `main` **after** the release exists, because that push is what triggers the update notice.
 
 ```json
 {
@@ -242,7 +244,7 @@ This section is for maintainers. The app finds out about new versions by reading
 - Videos that need a login (private, friends-only, group or age-gated posts) cannot be downloaded.
 - Sites change often. If one stops working, it usually needs a newer yt-dlp, which ships in the next app update.
 - Facebook and some other sites are less reliable than YouTube.
-- On Android 7 to 9, finished files are kept in the app's own folder instead of the public Downloads folder, because the Downloads copy needs Android 10 or newer.
+- On Android 7 to 9, finished files are saved to the public `Downloads/MultiDL` folder using the legacy storage path. If the public save fails for some reason, the app falls back to app-private storage.
 - Some older players cannot play `.mkv` files.
 - There is no 32-bit Android build.
 

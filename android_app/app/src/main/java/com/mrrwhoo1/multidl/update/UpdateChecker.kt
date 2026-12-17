@@ -29,11 +29,100 @@ object UpdateChecker {
     "https://raw.githubusercontent.com/mrrwhoo1/MultiDL/main/version.json.sig.b64"
 
     private const val MAX_RESPONSE_BYTES = 16 * 1024
+    private const val CACHE_TTL_MS = 6L * 60L * 60L * 1000L // 6 hours
+    private const val CACHE_PREFS = "multidl_update_cache"
+    private const val CACHE_KEY_PREFIX = "update_check_"
 
     private const val PUBLIC_KEY_BASE64 =
     "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA0ryb+9eOp4u0XDXj2FsQH+1+518Vlm5jSSXcNTpY6nW9d8eL3Nqe13zwjn+fjg1c8XcDvwRJFkltWiqf78nUdsOrrTUi2b42NflcgRxgHhqt+ZheTgzpUc4DCVMplZyguPgGqK5Bhh0S1rSl4tzdIdgdkn8KeQakA2Q/RUo3e7a50XbBuCrHtL0nyWe2DmeYxkZR0Ds1XuVMgiwOTppRHpAfnl+BWWm/eig8w6vWQEguzpgKSTwUtRF1OKV11W/VMlNgUoSxWPW4pNrbNeBn1Zoezz8aaHdItrg6lTku46r31x5GQNJsXiWJZ0AHPOIN6Lj2v4pclC6iO9sSXa+D8dEjE7UTqFtElW437XQzx++sLkGcL99I7saSjXEx/VqXmy+cr9SN1iIQ/bDLcgDoUdMCNnfq15OOjE6TprzNbMFbpUdL+UhLq7/BTiS93Vc+w+cskrUSljXhs4ckp+JeWGVCnBa+wgtNuMxwFrUQDB0dDnHCs8So3DkXqDjLnQ/3AgMBAAE="
 
+    @Volatile private var memoryCacheVersionCode: Int = -1
+    @Volatile private var memoryCacheAt: Long = 0L
+    @Volatile private var memoryCacheResult: UpdateInfo? = null
+    @Volatile private var memoryCacheHadResult: Boolean = false
+
+    /**
+     * Cached update check. Avoids a network request on every app start.
+     * Cache is keyed by currentVersionCode and expires after 6 hours.
+     * Signature verification and URL allowlists remain enforced on real network fetches.
+     */
+    @Synchronized
+    fun checkForUpdate(context: android.content.Context, currentVersionCode: Int): UpdateInfo? {
+        val now = System.currentTimeMillis()
+
+        if (memoryCacheVersionCode == currentVersionCode && (now - memoryCacheAt) < CACHE_TTL_MS) {
+            return memoryCacheResult
+        }
+
+        val prefs = context.getSharedPreferences(CACHE_PREFS, android.content.Context.MODE_PRIVATE)
+        val key = "$CACHE_KEY_PREFIX$currentVersionCode"
+        val cached = prefs.getString(key, null)
+        if (!cached.isNullOrBlank()) {
+            try {
+                val obj = JSONObject(cached)
+                val checkedAt = obj.optLong("checkedAt", 0L)
+                if (checkedAt > 0L && (now - checkedAt) < CACHE_TTL_MS) {
+                    val result = if (obj.optBoolean("hasUpdate", false)) {
+                        UpdateInfo(
+                            versionCode = obj.optInt("versionCode", 0),
+                            versionName = obj.optString("versionName", ""),
+                            downloadUrl = obj.optString("downloadUrl", ""),
+                            releaseNotes = obj.optString("releaseNotes", "")
+                        ).takeIf { it.versionCode > currentVersionCode && it.downloadUrl.isNotBlank() && it.versionName.isNotBlank() }
+                    } else {
+                        null
+                    }
+                    memoryCacheVersionCode = currentVersionCode
+                    memoryCacheAt = checkedAt
+                    memoryCacheResult = result
+                    memoryCacheHadResult = true
+                    return result
+                }
+            } catch (_: Exception) {
+                // Bad cache entry: ignore and refetch.
+            }
+        }
+
+        val fresh = fetchVerifiedUpdate(currentVersionCode)
+        memoryCacheVersionCode = currentVersionCode
+        memoryCacheAt = now
+        memoryCacheResult = fresh
+        memoryCacheHadResult = true
+
+        try {
+            val toStore = JSONObject().apply {
+                put("checkedAt", now)
+                put("hasUpdate", fresh != null)
+                if (fresh != null) {
+                    put("versionCode", fresh.versionCode)
+                    put("versionName", fresh.versionName)
+                    put("downloadUrl", fresh.downloadUrl)
+                    put("releaseNotes", fresh.releaseNotes)
+                }
+            }
+            prefs.edit().putString(key, toStore.toString()).apply()
+        } catch (_: Exception) {
+            // Cache write failure is non-fatal.
+        }
+
+        return fresh
+    }
+
+    /** Backward-compatible wrapper (no persistent cache without context). */
     fun checkForUpdate(currentVersionCode: Int): UpdateInfo? {
+        val now = System.currentTimeMillis()
+        if (memoryCacheVersionCode == currentVersionCode && memoryCacheHadResult && (now - memoryCacheAt) < CACHE_TTL_MS) {
+            return memoryCacheResult
+        }
+        val fresh = fetchVerifiedUpdate(currentVersionCode)
+        memoryCacheVersionCode = currentVersionCode
+        memoryCacheAt = now
+        memoryCacheResult = fresh
+        memoryCacheHadResult = true
+        return fresh
+    }
+
+    private fun fetchVerifiedUpdate(currentVersionCode: Int): UpdateInfo? {
         return try {
             // Fetch the exact bytes first. Do not parse or re-serialize before verification.
             val metadataBytes = fetchBytes(VERSION_URL)

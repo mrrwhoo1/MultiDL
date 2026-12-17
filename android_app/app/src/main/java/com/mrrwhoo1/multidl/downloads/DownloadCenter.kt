@@ -2,10 +2,13 @@ package com.mrrwhoo1.multidl
 
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
+import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
@@ -19,6 +22,7 @@ import com.chaquo.python.Python
 import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 /**
@@ -49,9 +53,14 @@ object DownloadCenter {
         // The saved queue lives in SharedPreferences (a small key/value file on the phone).
         private const val QUEUE_PREFS = "multidl_queue_store"
         private const val KEY_QUEUE = "unfinished_downloads"
+        private const val STOP_TIMEOUT_MS = 15_000L
 
         // Internet: onlineNow is read by the download manager from any thread.
         @Volatile private var onlineNow = true
+
+        // Pending stop reasons (pause/cancel/network/connection). Used to route late failures
+        // and to force-stop if Python never reports back.
+        private val pendingStops = ConcurrentHashMap<String, String>()
 
         // ---- What the screen reads. Compose redraws whenever these change. ----
 
@@ -75,6 +84,14 @@ object DownloadCenter {
         var isOnline by mutableStateOf(true)
         private set
 
+        // UI state that must survive rotation (MultiDLScreen can be recomposed/recreated).
+        var uiMessage by mutableStateOf("")
+        private set
+        var playlistChoiceUrl by mutableStateOf<String?>(null)
+        private set
+        var playlistPreview by mutableStateOf<PlaylistPreview?>(null)
+        private set
+
         /** Add, pause, resume and cancel downloads through this. */
         lateinit var manager: MultiDLDownloadManager
         private set
@@ -87,13 +104,15 @@ object DownloadCenter {
 
                 manager = MultiDLDownloadManager(
                     onQueueChanged = { updatedQueue -> handleQueueChanged(updatedQueue) },
-                                                 onStartDownload = { item, onProgress, onComplete, onStopped ->
-                                                     runDownload(item, onProgress, onComplete, onStopped)
-                                                 },
-                                                 onStopRequest = { id, reason -> sendStopRequest(id, reason) },
-                                                 onDiscardPartial = { id -> discardPartialFiles(id) },
-                                                 isOnline = { onlineNow },
-                                                 onPersist = { unfinished -> saveQueue(unfinished) }
+                    onStartDownload = { item, onProgress, onComplete, onStopped ->
+                        runDownload(item, onProgress, onComplete, onStopped)
+                    },
+                    onStopRequest = { id, reason -> sendStopRequest(id, reason) },
+                    onDiscardPartial = { id -> discardPartialFiles(id) },
+                    isOnline = { onlineNow },
+                    onPersist = { unfinished -> saveQueue(unfinished) },
+                    onStopIssued = { id, reason -> noteStopIssued(id, reason) },
+                    onStopResolved = { id -> clearPendingStop(id) }
                 )
 
                 // Find out if there is internet now, and keep watching it.
@@ -105,11 +124,61 @@ object DownloadCenter {
                 restoreQueue()
         }
 
+        fun setMessage(text: String) {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                uiMessage = text
+            } else {
+                mainHandler.post { uiMessage = text }
+            }
+        }
+
+        fun setPlaylistChoice(url: String?) {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                playlistChoiceUrl = url
+            } else {
+                mainHandler.post { playlistChoiceUrl = url }
+            }
+        }
+
+        /** Renamed to avoid clashing with the generated setter for [playlistPreview]. */
+        fun updatePlaylistPreview(preview: PlaylistPreview?) {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                playlistPreview = preview
+            } else {
+                mainHandler.post { playlistPreview = preview }
+            }
+        }
+
         private fun postMessage(text: String) {
             mainHandler.post {
                 lastMessage = text
                 messageVersion++
+                uiMessage = text
             }
+        }
+
+        private fun noteStopIssued(id: String, reason: String) {
+            pendingStops[id] = reason
+
+            // If Python never reports back, force the manager to finish the stop so the
+            // item does not remain stuck in "Pausing…/Cancelling…/Waiting for internet…".
+            mainHandler.postDelayed({
+                val stillPending = pendingStops[id] ?: return@postDelayed
+                val current = queue.firstOrNull { it.id == id } ?: run {
+                    pendingStops.remove(id)
+                    return@postDelayed
+                }
+                if (current.stopping) {
+                    Log.w("MultiDL", "Stop timed out for $id ($stillPending); forcing local stop")
+                    manager.stopDownload(id, stillPending)
+                } else {
+                    pendingStops.remove(id)
+                }
+            }, STOP_TIMEOUT_MS)
+        }
+
+        private fun clearPendingStop(id: String) {
+            pendingStops.remove(id)
         }
 
         private fun handleQueueChanged(updatedQueue: List<DownloadItem>) {
@@ -148,8 +217,8 @@ object DownloadCenter {
         private fun runDownload(
             item: DownloadItem,
             onProgress: (Int, String) -> Unit,
-                                onComplete: (success: Boolean, title: String, error: String?) -> Unit,
-                                onStopped: (reason: String) -> Unit
+            onComplete: (success: Boolean, title: String, error: String?) -> Unit,
+            onStopped: (reason: String) -> Unit
         ) {
             executor.execute {
                 try {
@@ -158,7 +227,7 @@ object DownloadCenter {
 
                     val downloadDir = File(
                         appContext.getExternalFilesDir(null),
-                                           "MultiDL"
+                        "MultiDL"
                     ).apply { mkdirs() }
 
                     val result: PyObject = downloader.callAttr(
@@ -177,6 +246,7 @@ object DownloadCenter {
                     // Python reports "pause" or "cancel" here when the user stopped it.
                     val stopped = result.callAttr("get", "stopped", "")?.toString() ?: ""
                     if (stopped.isNotEmpty()) {
+                        clearPendingStop(item.id)
                         onStopped(stopped)
                         return@execute
                     }
@@ -187,59 +257,13 @@ object DownloadCenter {
 
                     var savedToPublicDownloads = false
 
-                    if (success && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    if (success) {
                         val sourceFile = File(filePath)
-
                         if (sourceFile.isFile) {
-                            val extension = sourceFile.extension.lowercase()
-
-                            val mimeType = when (extension) {
-                                "mp3" -> "audio/mpeg"
-                                "mp4", "m4v" -> "video/mp4"
-                                "mkv" -> "video/x-matroska"
-                                "webm" -> "video/webm"
-                                "m4a" -> "audio/mp4"
-                                "aac" -> "audio/aac"
-                                "opus", "ogg" -> "audio/ogg"
-                                "wav" -> "audio/wav"
-                                "flac" -> "audio/flac"
-                                else -> "application/octet-stream"
-                            }
-
-                            val values = ContentValues().apply {
-                                put(MediaStore.MediaColumns.DISPLAY_NAME, sourceFile.name)
-                                put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
-                                put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/MultiDL")
-                                put(MediaStore.MediaColumns.IS_PENDING, 1)
-                            }
-
-                            val resolver = appContext.contentResolver
-                            val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
-                            val uri = resolver.insert(collection, values)
-
-                            if (uri != null) {
-                                try {
-                                    val output = resolver.openOutputStream(uri)
-                                    ?: throw java.io.IOException(
-                                        "Could not open destination file."
-                                    )
-
-                                    output.use { destination ->
-                                        sourceFile.inputStream().use { input ->
-                                            input.copyTo(destination)
-                                        }
-                                    }
-
-                                    val completedValues = ContentValues().apply {
-                                        put(MediaStore.MediaColumns.IS_PENDING, 0)
-                                    }
-
-                                    resolver.update(uri, completedValues, null, null)
-                                    savedToPublicDownloads = true
-                                } catch (e: Exception) {
-                                    resolver.delete(uri, null, null)
-                                    throw e
-                                }
+                            savedToPublicDownloads = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                saveToPublicDownloadsQ(sourceFile)
+                            } else {
+                                saveToPublicDownloadsLegacy(sourceFile)
                             }
                         }
                     }
@@ -253,9 +277,11 @@ object DownloadCenter {
                         // and the download is paused instead of showing a scary error.
                         if (onlineNow) {
                             postMessage("Connection problem. Open Downloads and tap Resume to try again.")
+                            clearPendingStop(item.id)
                             onStopped("connection")
                         } else {
                             postMessage("No internet. Downloads will continue by themselves when it is back.")
+                            clearPendingStop(item.id)
                             onStopped("network")
                         }
                     } else {
@@ -269,11 +295,120 @@ object DownloadCenter {
                         onComplete(false, title, error)
                     }
                 } catch (e: Exception) {
+                    // If a stop was requested (or forced), a late exception should not become a failure.
+                    val pendingStop = pendingStops[item.id]
+                    if (pendingStop != null) {
+                        clearPendingStop(item.id)
+                        onStopped(pendingStop)
+                        return@execute
+                    }
+
                     val error = e.message ?: "Could not start Python downloader."
                     postMessage("Download failed: $error")
                     onComplete(false, "", error)
                 }
             }
+        }
+
+        private fun mimeTypeFor(file: File): String {
+            return when (file.extension.lowercase()) {
+                "mp3" -> "audio/mpeg"
+                "mp4", "m4v" -> "video/mp4"
+                "mkv" -> "video/x-matroska"
+                "webm" -> "video/webm"
+                "m4a" -> "audio/mp4"
+                "aac" -> "audio/aac"
+                "opus", "ogg" -> "audio/ogg"
+                "wav" -> "audio/wav"
+                "flac" -> "audio/flac"
+                else -> "application/octet-stream"
+            }
+        }
+
+        private fun saveToPublicDownloadsQ(sourceFile: File): Boolean {
+            val mimeType = mimeTypeFor(sourceFile)
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, sourceFile.name)
+                put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/MultiDL")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+
+            val resolver = appContext.contentResolver
+            val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            val uri = resolver.insert(collection, values) ?: return false
+
+            return try {
+                val output = resolver.openOutputStream(uri)
+                    ?: throw java.io.IOException("Could not open destination file.")
+
+                output.use { destination ->
+                    sourceFile.inputStream().use { input ->
+                        input.copyTo(destination)
+                    }
+                }
+
+                val completedValues = ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }
+                resolver.update(uri, completedValues, null, null)
+                true
+            } catch (e: Exception) {
+                resolver.delete(uri, null, null)
+                throw e
+            }
+        }
+
+        @Suppress("DEPRECATION")
+        private fun saveToPublicDownloadsLegacy(sourceFile: File): Boolean {
+            // Android 7-9 has no scoped storage/RELATIVE_PATH APIs. Save directly into the
+            // public Downloads/MultiDL folder, then trigger a media scan so it appears.
+            val publicDir = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                "MultiDL"
+            )
+            if (!publicDir.exists() && !publicDir.mkdirs()) {
+                throw java.io.IOException("Could not create Downloads/MultiDL folder.")
+            }
+
+            val destination = uniqueDestination(publicDir, sourceFile.name)
+            sourceFile.inputStream().use { input ->
+                destination.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            }
+
+            // Best-effort scan/index; the file is already in public Downloads.
+            try {
+                MediaScannerConnection.scanFile(
+                    appContext,
+                    arrayOf(destination.absolutePath),
+                    arrayOf(mimeTypeFor(destination)),
+                    null
+                )
+                appContext.sendBroadcast(
+                    Intent(Intent.ACTION_MEDIA_SCANNER_SCAN_FILE, android.net.Uri.fromFile(destination))
+                )
+            } catch (e: Exception) {
+                Log.w("MultiDL", "Media scan failed for ${destination.name}: ${e.message}")
+            }
+
+            return true
+        }
+
+        private fun uniqueDestination(dir: File, name: String): File {
+            var candidate = File(dir, name)
+            if (!candidate.exists()) return candidate
+
+            val dot = name.lastIndexOf('.')
+            val base = if (dot > 0) name.substring(0, dot) else name
+            val ext = if (dot > 0) name.substring(dot) else ""
+            var index = 1
+            while (candidate.exists()) {
+                candidate = File(dir, "$base ($index)$ext")
+                index++
+            }
+            return candidate
         }
 
         /**
@@ -420,12 +555,12 @@ object DownloadCenter {
                         restored.add(
                             DownloadItem(
                                 id = saved.getString("id"),
-                                         url = saved.getString("url"),
-                                         format = saved.getString("format"),
-                                             title = saved.optString("title", ""),
-                                         progress = saved.optInt("progress", 0),
-                                         status = if (pausedByPerson) "Paused" else "Queued",
-                                         state = if (pausedByPerson) DownloadState.PAUSED else DownloadState.QUEUED
+                                url = saved.getString("url"),
+                                format = saved.getString("format"),
+                                title = saved.optString("title", ""),
+                                progress = saved.optInt("progress", 0),
+                                status = if (pausedByPerson) "Paused" else "Queued",
+                                state = if (pausedByPerson) DownloadState.PAUSED else DownloadState.QUEUED
                             )
                         )
                     }
@@ -437,8 +572,28 @@ object DownloadCenter {
             if (restored.isEmpty()) {
                 cleanupLeftoverPartials()
             } else {
+                // Re-register partial files in the Python module so resume/stop knows the temp paths.
+                registerPartialFiles(restored)
                 manager.restore(restored)
             }
+        }
+
+        private fun registerPartialFiles(items: List<DownloadItem>) {
+            val outputDir = File(appContext.getExternalFilesDir(null), "MultiDL").absolutePath
+            Thread {
+                try {
+                    val module = Python.getInstance().getModule("android_download_handler")
+                    items.forEach { item ->
+                        try {
+                            module.callAttr("register_partial_files", item.id, outputDir)
+                        } catch (e: Exception) {
+                            Log.w("MultiDL", "Could not register partial for ${item.id}: ${e.message}")
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.w("MultiDL", "Could not register restored partial files: ${e.message}")
+                }
+            }.start()
         }
 
         /**

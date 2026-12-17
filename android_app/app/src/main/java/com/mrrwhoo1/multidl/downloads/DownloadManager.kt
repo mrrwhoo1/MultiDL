@@ -80,7 +80,11 @@ class MultiDLDownloadManager(
                 // Is there working internet right now?
                 private val isOnline: () -> Boolean,
                     // Called with the unfinished downloads whenever they should be saved to disk.
-                    private val onPersist: (List<DownloadItem>) -> Unit
+                    private val onPersist: (List<DownloadItem>) -> Unit,
+                    // Notifies the owner that a stop request was issued (used for timeout tracking).
+                    private val onStopIssued: (id: String, reason: String) -> Unit = { _, _ -> },
+                    // Notifies the owner that a stop was applied or is no longer pending.
+                    private val onStopResolved: (id: String) -> Unit = { _ -> }
 ) {
 
     private val downloads = mutableListOf<DownloadItem>()
@@ -164,6 +168,7 @@ class MultiDLDownloadManager(
                         item.stopping = true
                         item.status = "Pausing…"
                         notifyQueueChanged()
+                        onStopIssued(id, "pause")
                         onStopRequest(id, "pause")
                 }
 
@@ -218,6 +223,7 @@ class MultiDLDownloadManager(
                         item.stopping = true
                         item.status = "Cancelling…"
                         notifyQueueChanged()
+                        onStopIssued(id, "cancel")
                         onStopRequest(id, "cancel")
                 }
 
@@ -240,6 +246,7 @@ class MultiDLDownloadManager(
                 item.stopping = true
                 item.status = "Waiting for internet…"
                 notifyQueueChanged()
+                onStopIssued(item.id, "network")
                 onStopRequest(item.id, "network")
         }
 
@@ -375,7 +382,15 @@ class MultiDLDownloadManager(
         ) {
             val item = downloads.find { it.id == id } ?: return
 
-            item.stopping = false
+            // If a stop was requested, let the stop path handle the final state.
+            if (item.stopping) {
+                return
+            }
+
+            // Late completion after a forced stop/timeout should not override pause/cancel.
+            if (item.state != DownloadState.DOWNLOADING || currentDownload?.id != id) {
+                return
+            }
 
             if (success) {
                 // Only a finished download gives us a real title. On failure "title" holds
@@ -413,41 +428,51 @@ class MultiDLDownloadManager(
          * Either way the next queued download can start.
          */
         @Synchronized
-        private fun stopDownload(id: String, reason: String) {
+        fun stopDownload(id: String, reason: String) {
             val item = downloads.find { it.id == id }
 
-            if (item != null) {
-                item.stopping = false
+            // Late/duplicate callback: if we no longer have a stopping item for this ID, ignore.
+            if (item == null) {
+                onStopResolved(id)
+                return
+            }
+            if (!item.stopping && reason != "connection") {
+                // A connection stop can be reported by runDownload after a failure path;
+                // only ignore when there is no stop in flight.
+                onStopResolved(id)
+                return
+            }
 
-                when (reason) {
-                    "cancel" -> {
-                        downloads.remove(item)
-                    }
+            item.stopping = false
 
-                    "network" -> {
-                        if (isOnline()) {
-                            // The internet came back while the download was stopping.
-                            item.state = DownloadState.QUEUED
-                            item.pausedByNetwork = false
-                            item.status = "Queued"
-                        } else {
-                            item.state = DownloadState.PAUSED
-                            item.pausedByNetwork = true
-                            item.status = "Waiting for internet…"
-                        }
-                    }
+            when (reason) {
+                "cancel" -> {
+                    downloads.remove(item)
+                }
 
-                    "connection" -> {
-                        item.state = DownloadState.PAUSED
+                "network" -> {
+                    if (isOnline()) {
+                        // The internet came back while the download was stopping.
+                        item.state = DownloadState.QUEUED
                         item.pausedByNetwork = false
-                        item.status = "Connection problem · tap Resume"
-                    }
-
-                    else -> {
+                        item.status = "Queued"
+                    } else {
                         item.state = DownloadState.PAUSED
-                        item.pausedByNetwork = false
-                        item.status = "Paused"
+                        item.pausedByNetwork = true
+                        item.status = "Waiting for internet…"
                     }
+                }
+
+                "connection" -> {
+                    item.state = DownloadState.PAUSED
+                    item.pausedByNetwork = false
+                    item.status = "Connection problem · tap Resume"
+                }
+
+                else -> {
+                    item.state = DownloadState.PAUSED
+                    item.pausedByNetwork = false
+                    item.status = "Paused"
                 }
             }
 
@@ -455,6 +480,7 @@ class MultiDLDownloadManager(
                 currentDownload = null
             }
 
+            onStopResolved(id)
             notifyQueueChanged()
             persist()
 

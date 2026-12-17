@@ -25,13 +25,11 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
-import com.chaquo.python.PyObject
 import com.chaquo.python.Python
-import java.io.File
 import org.json.JSONObject
-import java.util.concurrent.Executors
 
 // App state, download logic and screen switching. The screens it shows live in their own files.
 
@@ -46,17 +44,14 @@ internal fun MultiDLScreen(
     accentTheme: AccentTheme,
     onAccentThemeChange: (AccentTheme) -> Unit
 ) {
-    var url by remember { mutableStateOf("") }
-    var selectedFormat by remember { mutableStateOf("HD") }
-    var screen by remember { mutableStateOf(Screen.Home) }
-    var message by remember { mutableStateOf("") }
+    var url by rememberSaveable { mutableStateOf("") }
+    var selectedFormat by rememberSaveable { mutableStateOf("HD") }
+    var screen by rememberSaveable { mutableStateOf(Screen.Home) }
 
-    // Set when a pasted link has list= in it and the person still has to choose between
-    // "just this video" and "whole playlist". Holds that link while the pop-up is open.
-    var playlistChoice by remember { mutableStateOf<String?>(null) }
-
-    // Set once a playlist has been read: the person then picks which videos to download.
-    var playlistPreview by remember { mutableStateOf<PlaylistPreview?>(null) }
+    // UI state that must survive rotation lives in DownloadCenter.
+    val message = DownloadCenter.uiMessage
+    val playlistChoice = DownloadCenter.playlistChoiceUrl
+    val playlistPreview = DownloadCenter.playlistPreview
 
     // The queue lives in DownloadCenter, not in this screen, so it survives this screen
     // being rebuilt. Everything below is just read from it.
@@ -80,7 +75,9 @@ internal fun MultiDLScreen(
             "MultiDL",
             "SDK=${Build.VERSION.SDK_INT}, " +
             "video=${ContextCompat.checkSelfPermission(activityContext, Manifest.permission.READ_MEDIA_VIDEO)}, " +
-            "audio=${ContextCompat.checkSelfPermission(activityContext, Manifest.permission.READ_MEDIA_AUDIO)}"
+            "audio=${ContextCompat.checkSelfPermission(activityContext, Manifest.permission.READ_MEDIA_AUDIO)}, " +
+            "readExt=${ContextCompat.checkSelfPermission(activityContext, Manifest.permission.READ_EXTERNAL_STORAGE)}, " +
+            "writeExt=${ContextCompat.checkSelfPermission(activityContext, Manifest.permission.WRITE_EXTERNAL_STORAGE)}"
         )
 
         val projection = arrayOf(
@@ -91,33 +88,42 @@ internal fun MultiDLScreen(
             MediaStore.MediaColumns.DATE_ADDED
         )
 
-        val selection = "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
-        val selectionArgs = arrayOf("Download/MultiDL%")
+        // On Android 10+ we can scope to the app's public folder via RELATIVE_PATH.
+        // On Android 7-9 RELATIVE_PATH does not exist, so we query by DATA path and
+        // use the file collections (Downloads collection is API 29+).
         val sortOrder = "${MediaStore.MediaColumns.DATE_ADDED} DESC"
 
         val files = mutableListOf<DownloadedMedia>()
-        val seenIds = mutableSetOf<Long>()
+        val seenKeys = mutableSetOf<String>()
 
-        // After a reinstall Android no longer treats this app as the owner of its old
-        // files. With the media permission they are visible as video/audio, so the
-        // Video and Audio collections are scanned as well as Downloads. The same file
-        // can appear in more than one collection, so duplicates are skipped by _ID.
-        val collections = listOf(
-            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-        )
+        data class QuerySpec(val uri: Uri, val selection: String, val args: Array<String>)
 
-        for (collection in collections) {
+        val specs: List<QuerySpec> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val relSelection = "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
+            val relArgs = arrayOf("Download/MultiDL%")
+            listOf(
+                QuerySpec(MediaStore.Downloads.EXTERNAL_CONTENT_URI, relSelection, relArgs),
+                QuerySpec(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, relSelection, relArgs),
+                QuerySpec(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, relSelection, relArgs)
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            val base = android.os.Environment.getExternalStoragePublicDirectory(
+                android.os.Environment.DIRECTORY_DOWNLOADS
+            ).absolutePath
+            val dataSelection = "${MediaStore.MediaColumns.DATA} LIKE ?"
+            val dataArgs = arrayOf("$base/MultiDL/%")
+            listOf(
+                QuerySpec(MediaStore.Files.getContentUri("external"), dataSelection, dataArgs),
+                QuerySpec(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, dataSelection, dataArgs),
+                QuerySpec(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, dataSelection, dataArgs)
+            )
+        }
+
+        for (spec in specs) {
             val before = files.size
             try {
-                resolver.query(
-                    collection,
-                    projection,
-                    selection,
-                    selectionArgs,
-                    sortOrder
-                )?.use { cursor ->
+                resolver.query(spec.uri, projection, spec.selection, spec.args, sortOrder)?.use { cursor ->
                     val nameColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
                     val idColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
                     val mimeColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
@@ -127,40 +133,57 @@ internal fun MultiDLScreen(
                     while (cursor.moveToNext()) {
                         val name = cursor.getString(nameColumn) ?: continue
                         val id = cursor.getLong(idColumn)
+                        val mimeType = cursor.getString(mimeColumn) ?: "application/octet-stream"
+                        val size = cursor.getLong(sizeColumn)
+                        val dateAdded = cursor.getLong(dateColumn)
 
-                        if (!seenIds.add(id)) continue
+                        // Dedupe across collections with a stable key (not just _ID).
+                        val dedupeKey = "${name.lowercase()}|$size|$dateAdded"
+                        if (!seenKeys.add(dedupeKey)) continue
 
-                            files.add(
-                                DownloadedMedia(
-                                    name = name,
-                                    uri = android.content.ContentUris.withAppendedId(collection, id),
-                                                mimeType = cursor.getString(mimeColumn) ?: "application/octet-stream",
-                                                size = cursor.getLong(sizeColumn),
-                                                dateAdded = cursor.getLong(dateColumn)
-                                )
+                        // Only keep media we actually produce / manage.
+                        val isMedia = mimeType.startsWith("video/", ignoreCase = true) ||
+                            mimeType.startsWith("audio/", ignoreCase = true)
+                        if (!isMedia) continue
+
+                        files.add(
+                            DownloadedMedia(
+                                name = name,
+                                uri = android.content.ContentUris.withAppendedId(spec.uri, id),
+                                mimeType = mimeType,
+                                size = size,
+                                dateAdded = dateAdded
                             )
+                        )
                     }
                 }
             } catch (e: SecurityException) {
-                // Media permission not granted (yet): skip this collection.
-                // The permission launcher below calls refreshDownloads() again after the user answers.
-                Log.w("MultiDL", "Scan blocked for $collection: ${e.message}")
+                // Media/storage permission not granted (yet): skip this collection.
+                Log.w("MultiDL", "Scan blocked for ${spec.uri}: ${e.message}")
+            } catch (e: Exception) {
+                Log.w("MultiDL", "Scan failed for ${spec.uri}: ${e.message}")
             }
-            Log.d("MultiDL", "Scan $collection found ${files.size - before} new files")
+            Log.d("MultiDL", "Scan ${spec.uri} found ${files.size - before} new files")
         }
 
         downloadedFiles = files.sortedByDescending { it.dateAdded }
     }
 
     // Needed to see files saved by a previous install of the app (see Android scoped storage rules).
+    // On Android 9 and below we also need WRITE_EXTERNAL_STORAGE to copy finished files into public Downloads.
     val storagePermissions = remember {
         if (Build.VERSION.SDK_INT >= 33) {
             arrayOf(
                 Manifest.permission.READ_MEDIA_VIDEO,
                 Manifest.permission.READ_MEDIA_AUDIO
             )
-        } else {
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        } else {
+            arrayOf(
+                Manifest.permission.READ_EXTERNAL_STORAGE,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE
+            )
         }
     }
 
@@ -206,7 +229,7 @@ internal fun MultiDLScreen(
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             refreshDownloads()
-            message = ""
+            DownloadCenter.setMessage("")
         }
     }
 
@@ -232,10 +255,10 @@ internal fun MultiDLScreen(
             if (intentSender != null) {
                 deleteConfirmLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
             } else {
-                message = "Could not delete file: ${error?.message ?: "permission denied"}"
+                DownloadCenter.setMessage("Could not delete file: ${error?.message ?: "permission denied"}")
             }
         } catch (e: Exception) {
-            message = "Could not delete file: ${e.message ?: "unknown error"}"
+            DownloadCenter.setMessage("Could not delete file: ${e.message ?: "unknown error"}")
         }
     }
 
@@ -245,7 +268,7 @@ internal fun MultiDLScreen(
 
             if (rowsDeleted > 0) {
                 refreshDownloads()
-                message = ""
+                DownloadCenter.setMessage("")
             } else {
                 // Some phones delete nothing and raise no error for files this install
                 // does not own. Treat that the same as being refused.
@@ -254,14 +277,14 @@ internal fun MultiDLScreen(
         } catch (e: SecurityException) {
             askAndroidToDelete(file, e)
         } catch (e: Exception) {
-            message = "Could not delete file: ${e.message ?: "unknown error"}"
+            DownloadCenter.setMessage("Could not delete file: ${e.message ?: "unknown error"}")
         }
     }
 
     fun renameDownloadedFile(file: DownloadedMedia, requestedName: String) {
         val trimmed = requestedName.trim()
         if (trimmed.isBlank()) {
-            message = "File name cannot be empty."
+            DownloadCenter.setMessage("File name cannot be empty.")
             return
         }
         val extension = file.name.substringAfterLast('.', "")
@@ -276,27 +299,18 @@ internal fun MultiDLScreen(
                 val changed = activityContext.contentResolver.update(file.uri, values, null, null)
                 if (changed > 0) {
                     refreshDownloads()
-                    message = "Renamed to $finalName"
+                    DownloadCenter.setMessage("Renamed to $finalName")
                 } else {
-                    message = "Could not rename this file."
+                    DownloadCenter.setMessage("Could not rename this file.")
                 }
             } catch (e: Exception) {
-                message = "Could not rename file: ${e.message ?: "unknown error"}"
+                DownloadCenter.setMessage("Could not rename file: ${e.message ?: "unknown error"}")
             }
     }
 
     // The download manager, and the code that actually runs downloads, live in
     // DownloadCenter (set up in MainActivity).
     val downloadManager = DownloadCenter.manager
-
-    // DownloadCenter can finish a download while this screen is not on screen.
-    // When the screen is on, it reacts to what the center reports.
-    val seenMessageVersion = remember { DownloadCenter.messageVersion }
-    LaunchedEffect(DownloadCenter.messageVersion) {
-        if (DownloadCenter.messageVersion != seenMessageVersion) {
-            message = DownloadCenter.lastMessage
-        }
-    }
 
     val seenFilesVersion = remember { DownloadCenter.filesVersion }
     LaunchedEffect(DownloadCenter.filesVersion) {
@@ -363,9 +377,9 @@ internal fun MultiDLScreen(
     }
 
     // Reads the playlist in Python (off the main thread, it needs the internet), then
-    // adds every video to the queue. The queue downloads them one at a time.
+    // shows the picker. State is stored in DownloadCenter so it survives rotation.
     fun queuePlaylist(link: String, format: String) {
-        message = "Reading playlist…"
+        DownloadCenter.setMessage("Reading playlist…")
 
         Thread {
             try {
@@ -383,7 +397,7 @@ internal fun MultiDLScreen(
                     } else {
                         "Couldn't read the playlist: $error"
                     }
-                    mainHandler.post { message = shown }
+                    DownloadCenter.setMessage(shown)
                     return@Thread
                 }
 
@@ -395,26 +409,60 @@ internal fun MultiDLScreen(
                 val truncated = result.optBoolean("truncated")
                 val playlistTitle = result.optString("title", "")
 
-                mainHandler.post {
-                    if (videos.isEmpty()) {
-                        message = "No downloadable videos found in that playlist."
-                    } else {
-                        // Do not queue anything yet: show the list so the person can choose.
-                        message = ""
-                        playlistPreview = PlaylistPreview(
+                if (videos.isEmpty()) {
+                    DownloadCenter.setMessage("No downloadable videos found in that playlist.")
+                } else {
+                    // Do not queue anything yet: show the list so the person can choose.
+                    DownloadCenter.setMessage("")
+                    DownloadCenter.updatePlaylistPreview(
+                        PlaylistPreview(
                             title = playlistTitle,
                             videos = videos.map { PlaylistVideo(url = it.first, title = it.second) },
-                                                          truncated = truncated,
-                                                          format = format
+                            truncated = truncated,
+                            format = format
                         )
-                    }
+                    )
                 }
             } catch (e: Exception) {
-                mainHandler.post {
-                    message = "Couldn't read the playlist: ${e.message}"
-                }
+                DownloadCenter.setMessage("Couldn't read the playlist: ${e.message}")
             }
         }.start()
+    }
+
+    fun isSafeHttpUrl(link: String): Boolean {
+        // Stricter than a prefix check: require http/https, a real host, no credentials,
+        // and block obvious local/private targets to reduce SSRF-style misuse.
+        if (link.length > 2048) return false
+        val uri = try { Uri.parse(link.trim()) } catch (_: Exception) { return false }
+        val scheme = uri.scheme?.lowercase() ?: return false
+        if (scheme != "http" && scheme != "https") return false
+        if (!uri.userInfo.isNullOrBlank()) return false
+        val host = uri.host?.lowercase()?.trimEnd('.') ?: return false
+        if (host.isBlank()) return false
+        if (host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return false
+
+        // Literal IP checks (IPv4 / IPv6 loopback + common private/link-local ranges).
+        val ipv4 = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
+        if (ipv4.matches(host)) {
+            val parts = host.split(".").mapNotNull { it.toIntOrNull() }
+            if (parts.size != 4 || parts.any { it !in 0..255 }) return false
+            val (a, b, _, _) = parts
+            val privateV4 = a == 10 ||
+                a == 127 ||
+                (a == 169 && b == 254) ||
+                (a == 192 && b == 168) ||
+                (a == 172 && b in 16..31) ||
+                a == 0
+            if (privateV4) return false
+        } else if (host.contains(":")) {
+            // IPv6 literal (Uri host may be without brackets).
+            val h = host.trim('[', ']')
+            if (h == "::1" || h.startsWith("fe80:", true) || h.startsWith("fc", true) || h.startsWith("fd", true)) {
+                return false
+            }
+        }
+
+        return true
     }
 
     fun startDownload() {
@@ -422,27 +470,26 @@ internal fun MultiDLScreen(
 
         when {
             submittedUrl.isBlank() -> {
-                message = "Enter a video URL first."
+                DownloadCenter.setMessage("Enter a video URL first.")
             }
 
-            !submittedUrl.startsWith("https://") &&
-            !submittedUrl.startsWith("http://") -> {
-                message = "Enter a valid URL starting with http:// or https://."
+            !isSafeHttpUrl(submittedUrl) -> {
+                DownloadCenter.setMessage("Enter a valid URL starting with http:// or https://.")
             }
 
             // A link with list= in it: it is a playlist, or a video inside one.
             hasPlaylistParameter(submittedUrl) -> {
-                message = ""
+                DownloadCenter.setMessage("")
 
                 if (isPurePlaylistLink(submittedUrl)) {
                     queuePlaylist(submittedUrl, selectedFormat)
                 } else {
-                    playlistChoice = submittedUrl   // ask: just this video, or all of it?
+                    DownloadCenter.setPlaylistChoice(submittedUrl)   // ask: just this video, or all of it?
                 }
             }
 
             else -> {
-                message = ""
+                DownloadCenter.setMessage("")
                 downloadManager.addDownload(submittedUrl, selectedFormat)
                 BatteryOptimization.askOnce(activityContext)
                 url = ""
@@ -462,53 +509,52 @@ internal fun MultiDLScreen(
         PlaylistPickerDialog(
             preview = preview,
             onDownload = { chosen ->
-                playlistPreview = null
+                DownloadCenter.updatePlaylistPreview(null)
                 downloadManager.addDownloads(
                     chosen.map { Pair(it.url, it.title) },
-                                             preview.format
+                    preview.format
                 )
                 BatteryOptimization.askOnce(activityContext)
                 url = ""
-                message = if (chosen.size == 1) {
-                    "Added 1 video to the queue."
-                } else {
-                    "Added ${chosen.size} videos to the queue."
-                }
+                DownloadCenter.setMessage(
+                    if (chosen.size == 1) "Added 1 video to the queue."
+                    else "Added ${chosen.size} videos to the queue."
+                )
             },
-            onCancel = { playlistPreview = null }
+            onCancel = { DownloadCenter.updatePlaylistPreview(null) }
         )
     }
 
     // Asked only for links that have list= in them (see startDownload).
     playlistChoice?.let { link ->
         AlertDialog(
-            onDismissRequest = { playlistChoice = null },
+            onDismissRequest = { DownloadCenter.setPlaylistChoice(null) },
             title = { Text("Download the playlist?") },
-                    text = {
-                        Text("This link is part of a playlist. Download just this video, or every video in the playlist?")
-                    },
-                    confirmButton = {
-                        TextButton(
-                            onClick = {
-                                playlistChoice = null
-                                queuePlaylist(link, selectedFormat)
-                            }
-                        ) {
-                            Text("Whole playlist")
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(
-                            onClick = {
-                                playlistChoice = null
-                                downloadManager.addDownload(link, selectedFormat)
-                                BatteryOptimization.askOnce(activityContext)
-                                url = ""
-                            }
-                        ) {
-                            Text("Just this video")
-                        }
+            text = {
+                Text("This link is part of a playlist. Download just this video, or every video in the playlist?")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        DownloadCenter.setPlaylistChoice(null)
+                        queuePlaylist(link, selectedFormat)
                     }
+                ) {
+                    Text("Whole playlist")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        DownloadCenter.setPlaylistChoice(null)
+                        downloadManager.addDownload(link, selectedFormat)
+                        BatteryOptimization.askOnce(activityContext)
+                        url = ""
+                    }
+                ) {
+                    Text("Just this video")
+                }
+            }
         )
     }
 
@@ -518,7 +564,7 @@ internal fun MultiDLScreen(
                 url = url,
                 onUrlChange = {
                     url = it
-                    message = ""
+                    DownloadCenter.setMessage("")
                 },
                 selectedFormat = selectedFormat,
                 onFormatSelected = { selectedFormat = it },

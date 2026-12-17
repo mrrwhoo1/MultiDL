@@ -1,4 +1,23 @@
 """
+MultiDL Android download handler.
+
+Called from Kotlin through Chaquopy. It downloads media with yt-dlp and uses
+the Android FFmpeg bridge (FfmpegBridge.executeArguments) for MP3 conversion
+and video/audio merging.
+
+    download(f, url, progress_hook=None, output_path=None, download_id="") -> {
+        "success":   True / False,
+        "title":     video title (or the error text when success is False),
+        "file_path": path of the finished file ("" on failure),
+        "stopped":   "pause" / "cancel" when interrupted on purpose,
+    }
+
+`progress_hook` may be a Kotlin listener object with onProgress(percent, status)
+or a plain Python callable progress_hook(percent, status).
+`f` is "HD", "Data Saver" or "Audio".
+"""
+
+"""
 Date [24th-Nov-2026]
 -Adding playlist support now.
 
@@ -7,17 +26,25 @@ Date [24th-Nov-2026]
 import os
 import json
 import glob  # Used to find patterns in file names like *.mp3..
+import shutil
 import yt_dlp
 from urllib.parse import urlparse, urlunparse, parse_qsl, urlencode
 from yt_dlp import version as ytdlp_version
 from yt_dlp.utils import sanitize_filename
 
 
+DOWNLOAD_DIR = os.path.join(os.path.expanduser("~"), "Downloads", "multidl")
+FFMPEG_MISSING = (
+    "FFmpeg is not installed or not on PATH. Install it (e.g. sudo apt install ffmpeg) and try again."
+)
+
+
 # ---- Pause / Cancel support -------------------------------------------------
-# Kotlin writes "pause" or "cancel" into _stop_requests for a download id.
-# yt-dlp calls our progress hook many times a second, and the hook checks this
-# dictionary. If it finds a request it raises DownloadStopped, which interrupts
-# the download. A paused download keeps its .part file so it can continue later.
+# A caller (Kotlin on Android, or desktop code) can write "pause" or "cancel"
+# into _stop_requests for a download id. yt-dlp calls our progress hook many
+# times a second, and the hook checks this dictionary. If it finds a request it
+# raises DownloadStopped, which interrupts the download. A paused download keeps
+# its .part file so it can continue later.
 _stop_requests = {}
 _partial_files = {}  # download id -> the .part files yt-dlp is writing for it
 
@@ -27,8 +54,19 @@ class DownloadStopped(Exception):
 
 
 def request_stop(download_id, reason):
-    """Called from Kotlin. reason is "pause" or "cancel"."""
+    """Called from the UI layer. reason is "pause" or "cancel"."""
     _stop_requests[download_id] = reason
+
+
+def register_partial_files(download_id, output_path):
+    """Called from Kotlin to restore pause/cancel tracking for a resumed download."""
+    if not download_id or not output_path or not os.path.isdir(output_path):
+        return
+    known = _partial_files.setdefault(download_id, set())
+    for pattern in ("*.part", "*.ytdl", "*.part-Frag*"):
+        for path in glob.glob(os.path.join(output_path, pattern)):
+            if os.path.isfile(path):
+                known.add(path)
 
 
 def _delete_partial_files(download_id):
@@ -39,72 +77,35 @@ def _delete_partial_files(download_id):
 
 
 def discard_partial(download_id):
-    """Called from Kotlin when a PAUSED download is cancelled (nothing is running)."""
+    """Called when a PAUSED download is cancelled (nothing is running)."""
     _stop_requests.pop(download_id, None)
     _delete_partial_files(download_id)
 
 
-# Seems like during clean url it was messing with the facebook links horribly, made this to leep certain characters i saw appear alot in links.
-_QUERY_KEEP = {
-    "facebook.com": {"v", "story_fbid", "id", "fbid"},
-    "youtube.com": {"v"},
-}
+# Tracking/analytics parameters to strip from URLs. Keeping other params avoids
+# breaking links that need tokens/signatures (e.g. TikTok, Instagram, X, Twitch).
+_TRACKING_KEYS = {"fbclid", "gclid", "igshid", "mc_cid", "mc_eid", "si", "ref", "source"}
+
+
+def _is_tracking_key(key):
+    lower = key.lower()
+    return lower.startswith("utm_") or lower in _TRACKING_KEYS
 
 
 def clean_url(url):
-    parsed = urlparse(
-        url.strip()
-    )  # just removes the white spaces you might pick up in links.
-    host = (
-        parsed.hostname or ""
-    ).lower()  # gets the websites host name like youtube.com
-
-    keep = set()
-    for domain, keys in _QUERY_KEEP.items():
-        if host == domain or host.endswith("." + domain):  # self explainatory really.
-            # e.g if after host we get wwww.facebook.com then run the if block, domain[0] is just facebook.com so the first styatement is false
-            # but then we go to the or statemtn which says if www.facebook.com (host) == .+DOMAIN which is .facebook.com that passes as true cause it wont care about the www.
-
-            keep = keys  # if it washost was facebook then keep = {"v", "story_fbid", "id", "fbid"}.
-            break
+    parsed = urlparse(url.strip())  # removes surrounding whitespace
+    host = (parsed.hostname or "").lower()
 
     filtered_params = []
-
-    for k, v in parse_qsl(
-        parsed.query
-    ):  # parse_qsl = Take a URL query string and turn it into a list of key-value pairs.
-        # [
-        #     ("v", "abc123"),
-        #     ("t", "30")
-        # ]
-        # and for the parsed.query urlparse(url) gives a parse result conatining multiple stuff like scheme, path, params, query etc so saying
-        # parsed.query just says give me the v=abc123&t=30 part of the url as query holds that part of the link. so {v : abc123...}
-        if (
-            k in keep
-        ):  # checks if that key 'v' is in keep and if it it then it is added to the filtered_params list.
+    for k, v in parse_qsl(parsed.query):
+        # Keep real params; drop known tracking/analytics noise.
+        if not _is_tracking_key(k):
             filtered_params.append((k, v))
 
-    query = urlencode(
-        filtered_params
-    )  # opposite of parse_qsl, it gets the ("v", "abc123") and makes it back to v=abc123
+    query = urlencode(filtered_params)
 
-    # Just incase who ever reads this one day forgets that earlier urlparse(url) has slotes like
-    """
-    (
-    "https",            # scheme
-    "www.youtube.com",  # netloc
-    "/watch",           # path
-    "",                 # params
-    "v=abc123",         # query
-    ""                  # fragment
-)
-    """
-    return urlunparse(
-        (parsed.scheme, parsed.netloc, parsed.path, "", query, "")
-    )  # this gives back the full cleaned link.
-
-
-# if still lost loook at this https://www.youtube.com/watch?v=abc123&t=420&utm_source=google, everything before the & uniqly identifies a youtube video, keeping the whole thing would cause issues sometimes BUt from my testing youtube is a lot more forgiving, this function was primary used for FACEBOOK as this one is a completely different story ( i know the keep dictionary only has facebook and youtube for now, might expand it later if i notice more issues on the otehr sites...especially data saver as its caused me the most issues.)
+    # urlparse parts: (scheme, netloc, path, params, query, fragment)
+    return urlunparse((parsed.scheme, parsed.netloc, parsed.path, "", query, ""))
 
 
 def safe_filename(title, fallback):
@@ -112,6 +113,19 @@ def safe_filename(title, fallback):
     name = sanitize_filename(title or "", restricted=False)
     name = name.strip(" .")[:120].rstrip(" .")
     return name or fallback
+
+
+def _unique_path(output_path, base, extension):
+    """Return a free path by adding " (2)", " (3)", ... when needed."""
+    candidate = os.path.join(output_path, base + extension)
+    if not os.path.exists(candidate):
+        return candidate
+    n = 2
+    while True:
+        candidate = os.path.join(output_path, f"{base} ({n}){extension}")
+        if not os.path.exists(candidate):
+            return candidate
+        n += 1
 
 
 class _CollectLogger:
@@ -143,7 +157,7 @@ def download(f, url, progress_hook=None, output_path=None, download_id=""):
 
     try:
         if not output_path:
-            raise ValueError("Android download directory was not provided.")
+            output_path = DOWNLOAD_DIR
 
         os.makedirs(output_path, exist_ok=True)
         url = clean_url(url)
@@ -161,23 +175,31 @@ def download(f, url, progress_hook=None, output_path=None, download_id=""):
             "socket_timeout": 30,
         }
 
-        # The Kotlin listener is an object with onProgress(percent, status),
-        # not a Python callable. Translate yt-dlp's progress dictionaries
-        # into calls to that listener instead of passing it directly to yt-dlp.
         def report(percent, status):
-            if progress_hook is not None:
-                try:
-                    progress_hook.onProgress(
-                        int(max(0, min(100, round(percent)))),
-                        str(status),
-                    )
-                except Exception:
-                    # A UI callback failure must not cancel the download.
-                    pass
+            if progress_hook is None:
+                return
+            try:
+                pct = int(max(0, min(100, round(percent))))
+                msg = str(status)
+                # Support both a plain Python callable and a Kotlin/Java listener
+                # object with onProgress(percent, status).
+                if callable(progress_hook):
+                    progress_hook(pct, msg)
+                elif hasattr(progress_hook, "onProgress"):
+                    progress_hook.onProgress(pct, msg)
+            except Exception:
+                # A UI callback failure must not cancel the download.
+                pass
 
         def check_stop():
             if _stop_requests.get(download_id):
                 raise DownloadStopped()
+
+        def run_ffmpeg(args):
+            from com.mrrwhoo1.multidl import FfmpegBridge
+
+            result = str(FfmpegBridge.executeArguments(args))
+            return result
 
         def download_stream(
             format_selector, suffix, start_percent, end_percent, label, sort=None
@@ -259,14 +281,15 @@ def download(f, url, progress_hook=None, output_path=None, download_id=""):
             )
 
             report(90, "Converting to MP3…")
-            from com.mrrwhoo1.multidl import FfmpegBridge
-
             mp3_path = os.path.splitext(audio_path)[0] + ".mp3"
-            command = (
-                f'-y -i "{audio_path}" -vn -codec:a libmp3lame -b:a 192k "{mp3_path}"'
-            )
-
-            result = str(FfmpegBridge.execute(command))
+            result = run_ffmpeg([
+                "-y",
+                "-i", audio_path,
+                "-vn",
+                "-codec:a", "libmp3lame",
+                "-b:a", "192k",
+                mp3_path,
+            ])
 
             if (
                 not result.startswith("SUCCESS")
@@ -278,10 +301,11 @@ def download(f, url, progress_hook=None, output_path=None, download_id=""):
             if os.path.abspath(audio_path) != os.path.abspath(mp3_path):
                 os.remove(audio_path)
 
-            # Rename the finished MP3 from "<id>_audio.mp3" to "<title>.mp3".
-            final_path = os.path.join(
+            # Rename the finished MP3 to a unique "<title>.mp3" (never overwrite).
+            final_path = _unique_path(
                 output_path,
-                safe_filename(info.get("title"), info.get("id", "audio")) + ".mp3",
+                safe_filename(info.get("title"), info.get("id", "audio")),
+                ".mp3",
             )
             if os.path.abspath(mp3_path) != os.path.abspath(final_path):
                 os.replace(mp3_path, final_path)
@@ -335,7 +359,7 @@ def download(f, url, progress_hook=None, output_path=None, download_id=""):
         if already_has_audio:
             report(95, "Finishing…")
             extension = os.path.splitext(video_path)[1] or ".mp4"
-            final_path = os.path.join(output_path, title_name + label + extension)
+            final_path = _unique_path(output_path, title_name + label, extension)
             if os.path.abspath(video_path) != os.path.abspath(final_path):
                 os.replace(video_path, final_path)
 
@@ -351,8 +375,6 @@ def download(f, url, progress_hook=None, output_path=None, download_id=""):
         )
 
         report(90, "Merging video and audio…")
-        from com.mrrwhoo1.multidl import FfmpegBridge
-
         # MKV can contain a wider range of video/audio codecs without
         # requiring a potentially slow video re-encode. BUT this will probably affect most older android phones.
         # until then i will keep it.
@@ -361,13 +383,15 @@ def download(f, url, progress_hook=None, output_path=None, download_id=""):
             output_path, f"{info.get('id', 'video')}_{suffix}.mkv"
         )
 
-        command = (
-            f'-y -i "{video_path}" -i "{audio_path}" '
-            f"-map 0:v:0 -map 1:a:0 "
-            f'-c copy "{merged_path}"'
-        )
-
-        result = str(FfmpegBridge.execute(command))
+        result = run_ffmpeg([
+            "-y",
+            "-i", video_path,
+            "-i", audio_path,
+            "-map", "0:v:0",
+            "-map", "1:a:0",
+            "-c", "copy",
+            merged_path,
+        ])
 
         if (
             not result.startswith("SUCCESS")
@@ -382,9 +406,9 @@ def download(f, url, progress_hook=None, output_path=None, download_id=""):
                 if os.path.isfile(path):
                     os.remove(path)
 
-        # Rename "<id>_hd.mkv" to "<title>.mkv" (Data Saver gets a label
-        # so it never overwrites an HD copy of the same video).
-        final_path = os.path.join(output_path, title_name + label + ".mkv")
+        # Rename to a unique "<title>.mkv" (Data Saver gets a label so it never
+        # overwrites an HD copy of the same video).
+        final_path = _unique_path(output_path, title_name + label, ".mkv")
         if os.path.abspath(merged_path) != os.path.abspath(final_path):
             os.replace(merged_path, final_path)
 
@@ -476,8 +500,14 @@ def list_playlist(url):
         with yt_dlp.YoutubeDL(options) as ydl:
             info = ydl.extract_info(_playlist_url(url.strip()), download=False)
 
+        raw_entries = list(info.get("entries") or [])
+        # Compute truncation from the raw entry count before filtering, so
+        # private/deleted entries don't hide that the list was capped.
+        truncated = len(raw_entries) > MAX_PLAYLIST_ITEMS
+        raw_entries = raw_entries[:MAX_PLAYLIST_ITEMS]
+
         entries = []
-        for entry in list(info.get("entries") or []):
+        for entry in raw_entries:
             if not entry:
                 continue
 
@@ -495,14 +525,12 @@ def list_playlist(url):
 
             entries.append({"title": title, "url": link})
 
-        truncated = len(entries) > MAX_PLAYLIST_ITEMS
-
         return json.dumps(
             {
                 "success": True,
                 "title": info.get("title") or "",
                 "truncated": truncated,
-                "entries": entries[:MAX_PLAYLIST_ITEMS],
+                "entries": entries,
             }
         )
 

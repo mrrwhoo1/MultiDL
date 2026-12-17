@@ -69,7 +69,8 @@ class MainActivity : ComponentActivity() {
                 .versionCode
 
                 updateInfo = withContext(Dispatchers.IO) {
-                    UpdateChecker.checkForUpdate(currentVersionCode)
+                    // Cached (6h) to avoid a network request on every app start.
+                    UpdateChecker.checkForUpdate(context.applicationContext, currentVersionCode)
                 }
             }
             //==================================

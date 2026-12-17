@@ -1,2 +1,4 @@
-yt-dlp
-flet
+# Compatible ranges for the current desktop prototype.
+# Add exact pins once a release is verified.
+flet>=1.0,<2
+yt-dlp>=2025.1.1,<2026

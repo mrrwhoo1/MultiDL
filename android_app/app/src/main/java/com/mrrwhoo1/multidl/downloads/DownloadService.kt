@@ -155,8 +155,17 @@ class DownloadService : Service() {
         @SuppressLint("MissingPermission")
         private fun updateNotification(context: Context, text: String, percent: Int) {
             // Without the notification permission, Android simply does not show it.
-            NotificationManagerCompat.from(context)
-                .notify(NOTIFICATION_ID, buildNotification(context, text, percent))
+            try {
+                val manager = NotificationManagerCompat.from(context)
+                if (!manager.areNotificationsEnabled()) {
+                    return
+                }
+                manager.notify(NOTIFICATION_ID, buildNotification(context, text, percent))
+            } catch (_: SecurityException) {
+                // POST_NOTIFICATIONS denied or notifications blocked at runtime: skip quietly.
+            } catch (e: Exception) {
+                Log.w("MultiDL", "Could not update download notification: ${e.message}")
+            }
         }
 
         private fun createChannel(context: Context) {
