@@ -4,7 +4,7 @@
 
 ### Free video, audio and photo downloader.
 
-Paste a link, pick a format, download. Everything runs on your device: no server, no account, no ads.
+Paste a link, pick a format, download. No account needed, no ads and no tracking. Your files stay on your device.
 
 [![Release](https://img.shields.io/github/v/release/mrrwhoo1/MultiDL?logo=github&label=Release)](https://github.com/mrrwhoo1/MultiDL/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/mrrwhoo1/MultiDL/total?logo=github&label=Downloads)](https://github.com/mrrwhoo1/MultiDL/releases)
