@@ -171,7 +171,7 @@
   .small { color: var(--muted); font-size: 0.92rem; }
 
   /* ---------- What's new ---------- */
-  #whatsnew { display: none; margin: 36px auto 0; max-width: 560px; text-align: left; }
+  #whatsnew { display: block; margin: 36px auto 0; max-width: 560px; text-align: left; }
   #whatsnew ul { margin: 8px 0 0; padding-left: 20px; color: var(--muted); }
 
   /* ---------- FAQ ---------- */
@@ -208,7 +208,7 @@
       <a href="#install">Install</a>
       <a href="#faq">FAQ</a>
       <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Switch theme" title="Switch theme">🌙</button>
-      <a class="btn btn-primary" href="https://github.com/mrrwhoo1/MultiDL/releases/latest">Download</a>
+      <a class="btn btn-primary js-apk-download" href="https://github.com/mrrwhoo1/MultiDL/releases/latest/download/MultiDL-v1.2.apk">Download</a>
     </div>
   </div>
 </nav>
@@ -220,7 +220,7 @@
       <h1>Download videos, audio and photos. <span>Right on your phone.</span></h1>
       <p class="lead">Paste a link, pick a format, download. No account needed, no ads and no tracking. Your files stay on your device.</p>
       <div class="hero-actions">
-        <a class="btn btn-primary" href="https://github.com/mrrwhoo1/MultiDL/releases/latest">⬇ Download the APK</a>
+        <a class="btn btn-primary js-apk-download" href="https://github.com/mrrwhoo1/MultiDL/releases/latest/download/MultiDL-v1.2.apk">⬇ Download the APK</a>
         <a class="btn btn-ghost" href="https://github.com/mrrwhoo1/MultiDL">View on GitHub</a>
       </div>
       <p class="hero-note"><strong id="download-count">1,379</strong> total downloads.</p>
@@ -294,9 +294,9 @@
       <div class="card"><span class="tag">Best quality</span><h3>HD</h3><p>The best video and the best audio available, merged into one file. Saved as <strong>.mkv</strong> (or the site’s original format).</p></div>
       <div class="card"><span class="tag">Saves data</span><h3>Data Saver</h3><p>The smallest video with low-bitrate audio, for slow or limited data. “(Data Saver)” is added to the file name.</p></div>
       <div class="card"><span class="tag">Sound only</span><h3>Audio</h3><p>Just the sound, converted to <strong>MP3 at 192 kbps</strong>.</p></div>
-      <div class="card"><span class="tag">TikTok only</span><h3>Photos</h3><p>Saves every image from a TikTok photo post separately, usually as <strong>.jpg</strong>, <strong>.png</strong> or <strong>.webp</strong>.</p></div>
+      <div class="card"><span class="tag">TikTok only</span><h3>Photos</h3><p>Saves every image from a TikTok photo post separately, usually as <strong>.jpg</strong>, <strong>.png</strong> or <strong>.webp</strong>. A single image with music can also be saved as a video.</p></div>
     </div>
-    <p class="small center" style="margin-top:22px">TikTok <strong>/photo/</strong> links are detected automatically. A few older players can’t open .mkv files; VLC and most modern players can.</p>
+    <p class="small center" style="margin-top:22px">TikTok <strong>/photo/</strong> links are detected automatically. For a single photo with background audio, MultiDL asks whether to save the image alone or the image and audio together as a video. A few older players can’t open .mkv files; VLC and most modern players can.</p>
   </div>
 </section>
 
@@ -322,7 +322,7 @@
       <p class="lead">MultiDL isn’t on the Play Store, so you install the APK file directly.</p>
     </div>
     <div class="grid four">
-      <div class="card"><div class="step-num">1</div><h3>Get the APK</h3><p>Open the <a href="https://github.com/mrrwhoo1/MultiDL/releases/latest">latest release</a> on your phone and download the .apk file under <strong>Assets</strong>.</p></div>
+      <div class="card"><div class="step-num">1</div><h3>Get the APK</h3><p>Tap <a class="js-apk-download" href="https://github.com/mrrwhoo1/MultiDL/releases/latest/download/MultiDL-v1.2.apk">download the latest APK</a> on your phone. It starts the file download directly.</p></div>
       <div class="card"><div class="step-num">2</div><h3>Open it</h3><p>Open the downloaded file. If Android asks, allow your browser or file manager to <strong>install unknown apps</strong>.</p></div>
       <div class="card"><div class="step-num">3</div><h3>Tap Install</h3><p>Android may warn you because the app isn’t from the Play Store. That is normal for apps installed this way.</p></div>
       <div class="card"><div class="step-num">4</div><h3>Allow media access</h3><p>When asked, allow access to photos, videos and audio. It is only used to list the files MultiDL downloaded.</p></div>
@@ -330,8 +330,18 @@
     <p class="small center" style="margin-top:22px">Requires Android 7.0 or newer on an arm64-v8a phone. Emulators, x86_64 devices and 32-bit phones are not supported.</p>
 
     <div class="card" id="whatsnew">
-      <h3 id="whatsnew-title">What’s new</h3>
-      <ul id="whatsnew-list"></ul>
+      <h3 id="whatsnew-title">What’s new in 1.2</h3>
+      <ul id="whatsnew-list">
+        <li>Added TikTok photo posts — slideshows save as separate images.</li>
+        <li>Single TikTok photos with music can now be saved as a video.</li>
+        <li>Added new themes: System, Light and Dark, plus colour themes.</li>
+        <li>Added optional YouTube sign-in with automatic cookie saving.</li>
+        <li>Made YouTube downloads more reliable again.</li>
+        <li>Unfinished downloads now return after an app restart.</li>
+        <li>Downloads now wait when the connection drops and resume when it is back.</li>
+        <li>Fixed saving images and other media into Downloads/MultiDL.</li>
+        <li>Fixed video/audio merging and reduced the APK to about 42 MB.</li>
+      </ul>
     </div>
   </div>
 </section>
@@ -346,7 +356,7 @@
       <details><summary>Is MultiDL really free?</summary><p>Yes. There are no ads, no MultiDL account and no payments. It is open source under the GPL-3.0 licence.</p></details>
       <details><summary>Is it safe to install?</summary><p>The full source code is on GitHub for anyone to read. The app only asks for internet access and permission to list the media it saved. Android shows a warning for any app installed outside the Play Store.</p></details>
       <details><summary>Where do my downloads go?</summary><p>Into the <strong>Downloads/MultiDL</strong> folder on your phone, named after the video. On Android 7 to 9 they are kept in the app’s own folder instead.</p></details>
-      <details><summary>Can it download TikTok photo posts?</summary><p>Yes. Paste a TikTok slideshow link and MultiDL saves each image separately. Photo albums from Instagram, Facebook, X and other sites are not supported yet.</p></details>
+      <details><summary>Can it download TikTok photo posts?</summary><p>Yes. Paste a TikTok slideshow link and MultiDL saves each image to <strong>Downloads/MultiDL</strong>, where it shows up in Recents and the Photos filter. If a post has one photo with music, MultiDL asks whether you want the image alone or the image and audio saved together as a video. Multi-photo posts save the images only. Photo albums from Instagram, Facebook, X and other sites are not supported yet.</p></details>
       <details><summary>Does MultiDL need a YouTube account?</summary><p>No. Anonymous downloads work until YouTube blocks them with a bot check. If that happens, MultiDL shows a popup with an optional Sign in button.</p></details>
       <details><summary>What happens when I sign in to YouTube?</summary><p>You sign in to YouTube’s own page inside the app. Anything you type goes to YouTube, not the developer. The session cookie is saved only on your phone so YouTube allows the download, and you can clear it with Sign out.</p></details>
       <details><summary>Can it download private or login-only videos?</summary><p>No. Private, friends-only and group-only videos cannot be downloaded. Sign-in may help with age-restricted videos you are allowed to watch, but it does not unlock private content.</p></details>
@@ -363,7 +373,7 @@
       <h2>Ready to try MultiDL?</h2>
       <p class="lead" style="margin-inline:auto">Free, private and open source. It takes less than a minute to install.</p>
       <div class="hero-actions">
-        <a class="btn btn-primary" href="https://github.com/mrrwhoo1/MultiDL/releases/latest">⬇ Download the APK</a>
+        <a class="btn btn-primary js-apk-download" href="https://github.com/mrrwhoo1/MultiDL/releases/latest/download/MultiDL-v1.2.apk">⬇ Download the APK</a>
         <a class="btn btn-ghost" href="https://github.com/mrrwhoo1/MultiDL">Star on GitHub</a>
       </div>
     </div>
@@ -407,12 +417,15 @@
   })();
 
   // Shows the newest version and its release notes by reading version.json from GitHub,
-  // the same file the app checks for updates. The download total comes from the GitHub
-  // releases API. If either request fails, the page keeps its default text.
+  // the same file the app checks for updates. Every Download button already points at a
+  // direct APK file, so it starts downloading immediately without opening the Releases page.
+  // The GitHub API only refreshes that exact link and the live download total when available.
+  var latestVersionName = "";
   fetch("https://raw.githubusercontent.com/mrrwhoo1/MultiDL/main/version.json")
     .then(function (response) { return response.json(); })
     .then(function (info) {
       if (info.versionName) {
+        latestVersionName = info.versionName;
         document.getElementById("version-badge").textContent =
           "Version " + info.versionName + " · Free · Open source · Android 7.0+";
         document.getElementById("whatsnew-title").textContent =
@@ -420,6 +433,7 @@
       }
       if (info.releaseNotes) {
         var list = document.getElementById("whatsnew-list");
+        list.innerHTML = "";
         info.releaseNotes.split("\n").forEach(function (line) {
           var text = line.replace(/^\s*[-•]\s*/, "").trim();
           if (text) {
@@ -447,6 +461,28 @@
       });
       if (total > 0) {
         document.getElementById("download-count").textContent = total.toLocaleString();
+      }
+
+      var sorted = releases.slice().sort(function (a, b) {
+        return new Date(b.published_at || b.created_at) - new Date(a.published_at || a.created_at);
+      });
+      var latest = sorted[0];
+      var apk = latest && (latest.assets || []).find(function (asset) {
+        return /\.apk$/i.test(asset.name || "");
+      });
+      var directUrl = apk && apk.browser_download_url;
+      if (directUrl && !/^https:\/\/github\.com\/mrrwhoo1\/MultiDL\/releases\//.test(directUrl)) {
+        directUrl = "";
+      }
+      if (!directUrl && latestVersionName) {
+        directUrl = "https://github.com/mrrwhoo1/MultiDL/releases/latest/download/MultiDL-v" +
+          latestVersionName + ".apk";
+      }
+      if (directUrl) {
+        Array.prototype.forEach.call(
+          document.querySelectorAll(".js-apk-download"),
+          function (link) { link.href = directUrl; }
+        );
       }
     })
     .catch(function () { /* keep the fallback number */ });

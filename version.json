@@ -1,6 +1,6 @@
 {
-  "versionCode": 2,
-  "versionName": "1.1",
+  "versionCode": 3,
+  "versionName": "1.2",
   "downloadUrl": "https://github.com/mrrwhoo1/MultiDL/releases/latest",
-  "releaseNotes": "- Added YouTube playlist support\n- Added background downloads\n- Added multi-download queue\n- Added a feedback option in Settings for reporting issues"
+  "releaseNotes": "- Added TikTok photo posts — slideshows save as separate images.\n- Single TikTok photos with music can now be saved as a video.\n- Added new themes: System, Light and Dark, plus colour themes.\n- Added optional YouTube sign-in with automatic cookie saving.\n- Made YouTube downloads more reliable again.\n- Unfinished downloads now return after an app restart.\n- Downloads now wait when the connection drops and resume when it is back.\n- Fixed saving images and other media into Downloads/MultiDL.\n- Fixed video/audio merging and reduced the APK to about 42 MB."
 }

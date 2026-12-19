@@ -39,12 +39,11 @@ internal fun AboutScreen(onBack: () -> Unit) {
 
     val versionName = remember {
         try {
-            @Suppress("DEPRECATION")
             context.packageManager
-            .getPackageInfo(context.packageName, 0)
-            .versionName ?: "1.1"
+                .getPackageInfo(context.packageName, 0)
+                .versionName ?: "1.2"
         } catch (e: Exception) {
-            "1.1"
+            "1.2"
         }
     }
 

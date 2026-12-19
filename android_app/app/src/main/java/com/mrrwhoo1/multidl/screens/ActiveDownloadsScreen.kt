@@ -59,7 +59,10 @@ internal fun ActiveDownloadsScreen(
     val filteredDownloads = when (selectedFilter) {
         "Video" -> unfinished.filter { it.format.equals("HD", ignoreCase = true) || it.format.equals("Data Saver", ignoreCase = true) }
         "Audio" -> unfinished.filter { it.format.equals("Audio", ignoreCase = true) }
-        "Photos" -> unfinished.filter { it.format.equals("Photos", ignoreCase = true) }
+        "Photos" -> unfinished.filter {
+            it.format.equals("Photos", ignoreCase = true) ||
+                it.format.equals("PhotosWithAudio", ignoreCase = true)
+        }
         else -> unfinished
     }
 

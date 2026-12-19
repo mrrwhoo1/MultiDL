@@ -103,6 +103,9 @@ internal fun MultiDLScreen(
     var showYouTubeSignInPrompt by rememberSaveable { mutableStateOf(false) }
     var handledYouTubeSignInError by rememberSaveable { mutableStateOf("") }
 
+    // Set only after a single-photo TikTok post is found to have background audio.
+    var photoAudioChoiceUrl by rememberSaveable { mutableStateOf<String?>(null) }
+
     // yt-dlp puts its real error in the message, prefixed by diagnostics such as
     // "cookies=missing". Match YouTube bot/session failures without firing on unrelated errors.
     fun isYouTubeSignInRequiredError(text: String): Boolean {
@@ -243,7 +246,8 @@ internal fun MultiDLScreen(
 
                         // Only keep media we actually produce / manage.
                         val isMedia = mimeType.startsWith("video/", ignoreCase = true) ||
-                            mimeType.startsWith("audio/", ignoreCase = true)
+                            mimeType.startsWith("audio/", ignoreCase = true) ||
+                            mimeType.startsWith("image/", ignoreCase = true)
                         if (!isMedia) continue
 
                         files.add(
@@ -566,6 +570,55 @@ internal fun MultiDLScreen(
         return true
     }
 
+    fun isTikTokPhotoCandidate(link: String): Boolean {
+        val uri = try { Uri.parse(link) } catch (_: Exception) { return false }
+        val host = uri.host?.lowercase() ?: return false
+        val isTikTok = host == "tiktok.com" || host.endsWith(".tiktok.com")
+        val isShortLink = host == "vm.tiktok.com" || host == "vt.tiktok.com"
+        if (!isTikTok && !isShortLink) return false
+
+        // Explicit /photo/ links and short links are checked even in video modes,
+        // because the app auto-detects TikTok photo posts in those cases too.
+        return selectedFormat == "Photos" ||
+            isShortLink ||
+            (uri.path ?: "").contains("/photo/", ignoreCase = true)
+    }
+
+    fun finishAddDownload(link: String, format: String) {
+        DownloadCenter.setMessage("")
+        downloadManager.addDownload(link, format)
+        BatteryOptimization.askOnce(activityContext)
+        url = ""
+    }
+
+    // Asks Python to read the post metadata first. No media is downloaded here.
+    fun probeTikTokPhoto(link: String, format: String) {
+        DownloadCenter.setMessage("Checking this photo post…")
+        Thread {
+            try {
+                val raw = Python.getInstance()
+                    .getModule("android_download_handler")
+                    .callAttr("probe_tiktok_photo", link)
+                    .toString()
+                val result = JSONObject(raw)
+                val count = result.optInt("count", 0)
+                val hasAudio = result.optBoolean("has_audio", false)
+
+                mainHandler.post {
+                    if (result.optBoolean("success", false) && count == 1 && hasAudio) {
+                        DownloadCenter.setMessage("")
+                        photoAudioChoiceUrl = link
+                    } else {
+                        finishAddDownload(link, format)
+                    }
+                }
+            } catch (e: Exception) {
+                // Probing is best-effort: queue normally and let the downloader report errors.
+                mainHandler.post { finishAddDownload(link, format) }
+            }
+        }.start()
+    }
+
     fun startDownload() {
         val submittedUrl = url.trim()
 
@@ -593,10 +646,12 @@ internal fun MultiDLScreen(
             }
 
             else -> {
-                DownloadCenter.setMessage("")
-                downloadManager.addDownload(submittedUrl, selectedFormat)
-                BatteryOptimization.askOnce(activityContext)
-                url = ""
+                val format = selectedFormat
+                if (isTikTokPhotoCandidate(submittedUrl)) {
+                    probeTikTokPhoto(submittedUrl, format)
+                } else {
+                    finishAddDownload(submittedUrl, format)
+                }
             }
         }
     }
@@ -664,22 +719,63 @@ internal fun MultiDLScreen(
 
     val dialogColors = LocalAppColors.current
 
+    photoAudioChoiceUrl?.let { link ->
+        AlertDialog(
+            onDismissRequest = { photoAudioChoiceUrl = null },
+            title = { Text("This photo has audio") },
+            text = {
+                Text(
+                    "This TikTok post has one photo with background audio. " +
+                        "Save just the image, or save the image and audio together as a video?"
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        photoAudioChoiceUrl = null
+                        finishAddDownload(link, "PhotosWithAudio")
+                    }
+                ) {
+                    Text("Photo + audio")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        photoAudioChoiceUrl = null
+                        finishAddDownload(link, "Photos")
+                    }
+                ) {
+                    Text("Photo only")
+                }
+            }
+        )
+    }
+
     if (showWhatsNew) {
         AlertDialog(
             onDismissRequest = { dismissWhatsNew(false) },
             title = { Text("What's new in MultiDL $appVersionName") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "New themes — pick System, Light or Dark, then choose a colour theme in Settings.",
+                        text = "TikTok photo posts now save as separate images. Single photos with music can be saved as a video.",
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "YouTube sign-in — sign in once in the app to avoid “Sign in to confirm you're not a bot” errors.",
+                        text = "New themes: System, Light and Dark, plus colour themes in Settings.",
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "Your YouTube sign-in stays on this device and is only used to let YouTube allow downloads.",
+                        text = "Optional YouTube sign-in saves cookies automatically and stays on this device.",
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "YouTube downloads are more reliable again. Unfinished downloads return after a restart, and downloads wait when your connection drops.",
+                        color = dialogColors.muted
+                    )
+                    Text(
+                        text = "Fixed saving images into Downloads/MultiDL and video/audio merging. The APK is now about 42 MB.",
                         color = dialogColors.muted
                     )
                 }

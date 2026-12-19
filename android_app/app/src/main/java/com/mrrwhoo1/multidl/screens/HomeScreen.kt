@@ -49,7 +49,7 @@ internal fun HomeScreen(
                         onDownload: () -> Unit
 ) {
     val colors = LocalAppColors.current
-    val formats = listOf("HD", "Data Saver", "Audio")
+    val formats = listOf("HD", "Data Saver", "Audio", "Photos")
 
     Column(
         modifier = Modifier
@@ -219,6 +219,7 @@ internal fun HomeScreen(
                                 text = when (format) {
                                     "HD" -> "Best quality"
                                     "Data Saver" -> "Smaller file"
+                                    "Photos" -> "TikTok photos"
                                     else -> "MP3 sound only"
                                 },
                                  color = colors.muted,

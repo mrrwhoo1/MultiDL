@@ -14,7 +14,7 @@ and video/audio merging.
 
 `progress_hook` may be a Kotlin listener object with onProgress(percent, status)
 or a plain Python callable progress_hook(percent, status).
-`f` is "HD", "Data Saver" or "Audio".
+`f` is "HD", "Data Saver", "Audio", "Photos" or "PhotosWithAudio".
 """
 
 """
@@ -295,8 +295,71 @@ def _find_tiktok_image_post(obj):
     return None
 
 
+def _is_tiktok_media_url(url):
+    """Only allow HTTPS URLs on TikTok-owned media hosts found in post JSON."""
+    if not isinstance(url, str) or not url.lower().startswith("https://"):
+        return False
+    host = (urlparse(url).hostname or "").lower()
+    return host == "tiktok.com" or host.endswith((
+        ".tiktok.com",
+        ".tiktokcdn.com",
+        ".tiktokcdn-us.com",
+        ".byteimg.com",
+        ".musicalcdn.com",
+        ".snssdk.com",
+    ))
+
+
+def _collect_audio_urls(value):
+    """Pull usable media URLs out of the different shapes TikTok uses for music."""
+    found = []
+
+    if isinstance(value, str):
+        if _is_tiktok_media_url(value):
+            found.append(value)
+        return found
+
+    if isinstance(value, dict):
+        for key in ("playAddr", "playUrl", "url", "src", "downloadUrl", "uri"):
+            if key in value:
+                found.extend(_collect_audio_urls(value[key]))
+        for key in ("urlList", "urls", "sources", "bitrateInfo"):
+            if key in value:
+                found.extend(_collect_audio_urls(value[key]))
+        return found
+
+    if isinstance(value, list):
+        for item in value:
+            found.extend(_collect_audio_urls(item))
+
+    # De-duplicate without losing order.
+    seen = set()
+    unique = []
+    for item in found:
+        if item not in seen:
+            seen.add(item)
+            unique.append(item)
+    return unique
+
+
+def _find_tiktok_audio_url(post):
+    image_post = post.get("imagePost") if isinstance(post.get("imagePost"), dict) else {}
+    containers = (
+        post.get("music"),
+        post.get("musicInfo"),
+        image_post.get("music"),
+        image_post.get("musicInfo"),
+        (post.get("musicInfo") or {}).get("music") if isinstance(post.get("musicInfo"), dict) else None,
+    )
+    for container in containers:
+        urls = _collect_audio_urls(container)
+        if urls:
+            return urls[0]
+    return ""
+
+
 def _extract_tiktok_photo_post(url):
-    """Return (title, image_urls, final_url) for a public TikTok photo/slideshow post."""
+    """Return (title, image_urls, final_url, audio_url) for a public TikTok photo post."""
     # TikTok only serves post data on /video/ links; /photo/ pages are SEO shells.
     parsed = urlparse(url)
     path = parsed.path or ""
@@ -398,7 +461,8 @@ def _extract_tiktok_photo_post(url):
     if not title:
         title = f"TikTok photos {post.get('id', '')}".strip()
 
-    return title, image_urls, final_url
+    audio_url = _find_tiktok_audio_url(post)
+    return title, image_urls, final_url, audio_url
 
 
 def _guess_image_extension(url, content_type):
@@ -420,7 +484,10 @@ def _guess_image_extension(url, content_type):
     return ".jpg"
 
 
-def _download_file(url, dest_path, download_id, report, check_stop, start_pct, end_pct, label):
+def _download_file(
+    url, dest_path, download_id, report, check_stop, start_pct, end_pct, label,
+    accept="image/avif,image/webp,image/apng,image/*,*/*;q=0.8"
+):
     req = urllib.request.Request(
         url,
         headers={
@@ -430,7 +497,7 @@ def _download_file(url, dest_path, download_id, report, check_stop, start_pct, e
                 "Chrome/124.0.0.0 Safari/537.36"
             ),
             "Referer": "https://www.tiktok.com/",
-            "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+            "Accept": accept,
         },
     )
     part_path = dest_path + ".part"
@@ -466,21 +533,75 @@ def _download_file(url, dest_path, download_id, report, check_stop, start_pct, e
         raise
 
 
-def _download_tiktok_photos(url, output_path, download_id, report, check_stop):
+def _guess_audio_extension(url, content_type):
+    ctype = (content_type or "").lower().split(";", 1)[0].strip()
+    if ctype in ("audio/mpeg", "audio/mp3"):
+        return ".mp3"
+    if ctype in ("audio/mp4", "audio/x-m4a", "audio/aac"):
+        return ".m4a"
+    if ctype in ("audio/ogg", "audio/webm"):
+        return ".ogg"
+
+    path = (urlparse(url).path or "").lower()
+    for ext in (".m4a", ".mp3", ".aac", ".ogg", ".wav"):
+        if path.endswith(ext):
+            return ext
+    return ".m4a"
+
+
+def _run_ffmpeg(args):
+    """Run the bundled Android FFmpeg with a split argument list."""
+    from com.mrrwhoo1.multidl import FfmpegBridge
+
+    return str(FfmpegBridge.executeArguments(args))
+
+
+def _mux_photo_with_audio(image_path, audio_path, output_path, base_name):
+    """Turn one still image plus its TikTok music into an MP4 video."""
+    final_path = _unique_path(output_path, base_name, ".mp4")
+    inputs = [
+        "-y",
+        "-loop", "1",
+        "-framerate", "1",
+        "-i", image_path,
+        "-i", audio_path,
+    ]
+
+    for video_encoder in ("libx264", "mpeg4"):
+        args = list(inputs)
+        args += ["-c:v", video_encoder, "-pix_fmt", "yuv420p"]
+        if video_encoder == "libx264":
+            args += ["-tune", "stillimage"]
+        args += ["-c:a", "aac", "-b:a", "192k", "-shortest", final_path]
+        result = _run_ffmpeg(args)
+        if result.startswith("SUCCESS"):
+            return final_path
+        if video_encoder == "mpeg4" or "libx264" not in result.lower():
+            raise RuntimeError("Could not save the photo with audio: " + result[-700:])
+
+    return final_path
+
+
+def _download_tiktok_photos(url, output_path, download_id, report, check_stop, include_audio=False):
     report(0, "Reading TikTok photo post…")
-    title, image_urls, _final = _extract_tiktok_photo_post(url)
+    title, image_urls, _final, audio_url = _extract_tiktok_photo_post(url)
     total = len(image_urls)
     if total == 0:
         raise RuntimeError("No photos found in this TikTok post.")
 
+    # Audio is only offered for single-photo posts. Carousels stay photo-only.
+    use_audio = bool(include_audio and total == 1 and audio_url)
+    photo_end = 65 if use_audio else 100
     safe_title = safe_filename(title, "tiktok_photos")
     saved_paths = []
+    temp_paths = []
+    video_path = ""
 
     try:
         for idx, image_url in enumerate(image_urls, start=1):
             check_stop()
-            start_pct = ((idx - 1) / total) * 100
-            end_pct = (idx / total) * 100
+            start_pct = ((idx - 1) / total) * photo_end
+            end_pct = (idx / total) * photo_end
             report(start_pct, f"Downloading photo {idx}/{total}…")
 
             tmp_name = f"{download_id}_photo_{idx}.img"
@@ -503,6 +624,53 @@ def _download_tiktok_photos(url, output_path, download_id, report, check_stop):
             saved_paths.append(final_path)
             report(end_pct, f"Downloaded photo {idx}/{total}")
 
+        if use_audio:
+            check_stop()
+            report(65, "Downloading background audio…")
+            audio_tmp = os.path.join(output_path, f"{download_id}_audio.tmp")
+            temp_paths.append(audio_tmp)
+            audio_type = _download_file(
+                audio_url,
+                audio_tmp,
+                download_id,
+                report,
+                check_stop,
+                65,
+                90,
+                "Downloading background audio…",
+                accept="audio/*,*/*;q=0.8",
+            )
+            audio_final = os.path.join(
+                output_path,
+                f"{download_id}_audio{_guess_audio_extension(audio_url, audio_type)}",
+            )
+            os.replace(audio_tmp, audio_final)
+            temp_paths.append(audio_final)
+
+            check_stop()
+            report(90, "Saving photo with audio…")
+            video_path = _mux_photo_with_audio(
+                saved_paths[0], audio_final, output_path, f"{safe_title} (with audio)"
+            )
+
+            # The person asked for the video version, not the separate still image.
+            for path in saved_paths:
+                try:
+                    if os.path.isfile(path):
+                        os.remove(path)
+                except Exception:
+                    pass
+
+            report(100, "Complete")
+            return {
+                "success": True,
+                "title": title,
+                "file_path": video_path,
+                "file_paths": [video_path],
+                "media_type": "video",
+                "count": 1,
+            }
+
         report(100, "Complete")
         return {
             "success": True,
@@ -513,11 +681,16 @@ def _download_tiktok_photos(url, output_path, download_id, report, check_stop):
             "count": len(saved_paths),
         }
     except Exception:
-        # Remove any completed temp images from a failed/cancelled carousel.
-        for p in saved_paths:
+        # Remove any completed files from a failed/cancelled download.
+        for p in saved_paths + temp_paths:
             try:
                 if os.path.isfile(p):
                     os.remove(p)
+            except Exception:
+                pass
+        if video_path and os.path.isfile(video_path):
+            try:
+                os.remove(video_path)
             except Exception:
                 pass
         # Also remove in-flight temp file for this download if present.
@@ -528,6 +701,24 @@ def _download_tiktok_photos(url, output_path, download_id, report, check_stop):
             except Exception:
                 pass
         raise
+
+
+def probe_tiktok_photo(url):
+    """Read only the photo count and music availability, without downloading media."""
+    try:
+        resolved = clean_url(_resolve_tiktok_short_url(clean_url(url)))
+        if not _is_tiktok_url(resolved):
+            return {"success": False, "error": "Not a TikTok link."}
+
+        title, image_urls, _final, audio_url = _extract_tiktok_photo_post(resolved)
+        return {
+            "success": True,
+            "title": title,
+            "count": len(image_urls),
+            "has_audio": bool(audio_url),
+        }
+    except Exception as e:
+        return {"success": False, "error": str(e)}
 
 
 class _CollectLogger:
@@ -599,13 +790,20 @@ def download(
 
         # TikTok photo/slideshow downloads (no yt-dlp, no FFmpeg).
         # This is the fallback engine path for media yt-dlp doesn't support.
-        if f == "Photos":
+        if f in ("Photos", "PhotosWithAudio"):
             if not _is_tiktok_url(url):
                 raise RuntimeError(
                     "Photo downloads currently support TikTok photo posts only. "
                     "For other sites, use HD/Data Saver/Audio for video/audio links."
                 )
-            return _download_tiktok_photos(url, output_path, download_id, report, check_stop)
+            return _download_tiktok_photos(
+                url,
+                output_path,
+                download_id,
+                report,
+                check_stop,
+                include_audio=(f == "PhotosWithAudio"),
+            )
 
         # Auto-handle TikTok /photo/ links even when a video/audio mode is selected.
         if _is_tiktok_photo_url(url):

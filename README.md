@@ -68,7 +68,7 @@ The project started as a Python desktop app and is now growing into a family of 
 ## Features
 
 - Download video and audio from the sites supported by [yt-dlp](https://github.com/yt-dlp/yt-dlp) (see [Supported sites](#supported-sites)).
-- **TikTok photo posts**: paste a slideshow link and save every image as its own file. Explicit `/photo/` links are detected automatically, and short links are resolved first.
+- **TikTok photo posts**: paste a slideshow link and save every image as its own file in `Downloads/MultiDL`, where it appears in Recents and the Photos filter. A single photo with music can also be saved as a video. Explicit `/photo/` links are detected automatically, and short links are resolved first.
 - Four modes: **HD**, **Data Saver**, **Audio (MP3)** and **Photos** (TikTok only). See [Quality modes](#quality-modes).
 - **Themes**: System, Light or Dark, plus separate colour themes in Settings.
 - **Optional YouTube sign-in**: if YouTube blocks a download with a bot check, sign in once inside the app. Cookies are saved automatically on your device and cleared when you sign out.
@@ -92,7 +92,7 @@ The project started as a Python desktop app and is now growing into a family of 
 
 ## Install on Android
 
-1. Open the [latest release](https://github.com/mrrwhoo1/MultiDL/releases/latest) on your phone and download the `.apk` file from **Assets**.
+1. Tap [download the latest APK](https://github.com/mrrwhoo1/MultiDL/releases/latest/download/MultiDL-v1.2.apk) on your phone. The file download starts directly.
 2. Open the downloaded file. If Android asks, allow your browser or file manager to **install unknown apps**.
 3. Tap **Install**. Android may show a warning because the app does not come from the Play Store.
 4. Open MultiDL and, when asked, allow access to photos, videos and audio. This is only used to list the files MultiDL has downloaded.
@@ -120,9 +120,9 @@ YouTube sign-in can get around the "confirm you're not a bot" check, but it does
 | **HD** | The best video and the best audio available, merged into one file | `.mkv` (or the site's original format if the site already serves one combined file) |
 | **Data Saver** | The smallest video, with low-bitrate audio in the video's original language, for slow or limited data | `.mkv` (or the original format), with `(Data Saver)` added to the file name |
 | **Audio** | Sound only, converted to MP3 at 192 kbps | `.mp3` |
-| **Photos** | TikTok photo posts and slideshows only; every image is saved separately | Original image format, usually `.jpg`, `.png` or `.webp` |
+| **Photos** | TikTok photo posts and slideshows only; every image is saved separately. For a single photo with music, MultiDL asks whether to save the image alone or the image plus audio as an `.mp4` video | Original image format, usually `.jpg`, `.png` or `.webp` |
 
-TikTok `/photo/` links are handled automatically, even if HD, Data Saver or Audio is selected. Short links are resolved first so the app can tell a photo post from a video.
+TikTok `/photo/` links are handled automatically, even if HD, Data Saver or Audio is selected. Short links are resolved first so the app can tell a photo post from a video. A single-photo post with background audio shows a choice: **Photo only** or **Photo + audio** (saved as an `.mp4` video). Posts with more than one photo always save the images only.
 
 `.mkv` can hold almost any video and audio combination without re-encoding, so merging is fast. A few older players cannot open `.mkv`; VLC and most modern players can. A supported media player is recommended.
 
