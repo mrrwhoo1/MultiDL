@@ -8,9 +8,11 @@ object FfmpegBridge {
      * New API: runs FFmpeg with already-split arguments.
      * Prefer this over the command-string form to avoid quoting/escaping issues.
      */
+    // Chaquopy converts a Python list to a Java array automatically, but not to a
+    // java.util.List. Keep the parameter as an array so Python callers work.
     @JvmStatic
-    fun executeArguments(arguments: List<String>): String {
-        val session = FFmpegKit.executeWithArguments(arguments.toTypedArray())
+    fun executeArguments(arguments: Array<String>): String {
+        val session = FFmpegKit.executeWithArguments(arguments)
         val output = session.output ?: ""
         val code = session.returnCode
 
