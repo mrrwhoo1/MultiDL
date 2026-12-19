@@ -556,24 +556,44 @@ def _run_ffmpeg(args):
     return str(FfmpegBridge.executeArguments(args))
 
 
+def _ffmpeg_error(result):
+    """Pull the real error out of an FFmpeg log instead of its build banner."""
+    lines = [line.strip() for line in result.splitlines() if line.strip()]
+    markers = (
+        "error", "invalid", "unrecognized", "no such", "failed",
+        "cannot", "could not", "not found", "unknown", "unable",
+    )
+    errors = [
+        line for line in lines
+        if "configuration:" not in line.lower()
+        and any(marker in line.lower() for marker in markers)
+    ]
+    if errors:
+        return " | ".join(errors[-4:])[:700]
+    # No obvious error text: show the last few real lines, skipping the banner.
+    useful = [line for line in lines if "libav" not in line.lower() and "configuration:" not in line.lower()]
+    return " | ".join((useful or lines)[-6:])[:700]
+
+
 def _mux_photo_with_audio(image_path, audio_path, output_path, base_name):
     """Turn one still image plus its TikTok music into a widely playable MP4."""
     final_path = _unique_path(output_path, base_name, ".mp4")
+    # Keep the command close to the one that already worked on devices. Only the
+    # frame rate, keyframe interval and preset changed: a 1 fps "stillimage"
+    # encode has a single keyframe at frame 0, so gallery apps that seek to the
+    # middle of the video show a black frame. 30 fps with a keyframe every
+    # second makes the still visible wherever the player starts.
     inputs = [
         "-y",
         "-loop", "1",
-        # A normal frame rate and frequent keyframes matter: some gallery apps
-        # seek before decoding and show a black frame if the only keyframe is
-        # at the very start (which is what a 1 fps "stillimage" encode gives).
         "-framerate", "30",
         "-i", image_path,
         "-i", audio_path,
     ]
     common = [
-        # yuv420p (limited range) is what phone hardware decoders expect. Some
-        # TikTok images are full-range, which otherwise produces yuvj420p and
-        # shows black in gallery apps. Forcing even dimensions avoids libx264
-        # failures on odd-sized source images.
+        # libx264 needs even dimensions with yuv420p; TikTok images are often
+        # odd-sized, without this it silently falls back to mpeg4, which many
+        # phone gallery apps cannot decode (the original black-screen cause).
         "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p",
         "-pix_fmt", "yuv420p",
         "-color_range", "tv",
@@ -581,7 +601,6 @@ def _mux_photo_with_audio(image_path, audio_path, output_path, base_name):
         "-c:a", "aac",
         "-b:a", "192k",
         "-shortest",
-        "-movflags", "+faststart",
     ]
 
     for video_encoder in ("libx264", "mpeg4"):
@@ -594,7 +613,7 @@ def _mux_photo_with_audio(image_path, audio_path, output_path, base_name):
         if result.startswith("SUCCESS"):
             return final_path
         if video_encoder == "mpeg4" or "libx264" not in result.lower():
-            raise RuntimeError("Could not save the photo with audio: " + result[-700:])
+            raise RuntimeError("Could not save the photo with audio: " + _ffmpeg_error(result))
 
     return final_path
 

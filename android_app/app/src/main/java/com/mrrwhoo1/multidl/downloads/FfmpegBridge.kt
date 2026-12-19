@@ -19,7 +19,9 @@ object FfmpegBridge {
         return if (ReturnCode.isSuccess(code)) {
             "SUCCESS\n$output"
         } else {
-            "FAILED: ${session.failStackTrace ?: output}"
+            // Return raw output; Python parses it for the real error line. The
+            // failStackTrace field sometimes contains only the build banner.
+            "FAILED: $output"
         }
     }
 
@@ -35,7 +37,7 @@ object FfmpegBridge {
         return if (ReturnCode.isSuccess(code)) {
             "SUCCESS\n$output"
         } else {
-            "FAILED: ${session.failStackTrace ?: output}"
+            "FAILED: $output"
         }
     }
 }
