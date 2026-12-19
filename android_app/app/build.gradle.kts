@@ -30,9 +30,9 @@ android {
 
     packaging {
         jniLibs {
-            // Store the native libraries (FFmpeg, Python) compressed inside the APK. The
-            // download gets much smaller. The cost: they are unpacked when the app is
-            // installed, so the installed app uses a bit more storage than the download. (worth it.)
+            // Native libraries (FFmpeg, Python, QuickJS) are stored compressed in the APK
+            // and unpacked to the executable nativeLibraryDir when the app is installed.
+            // QuickJS MUST live there: Android forbids executing files from filesDir.
             useLegacyPackaging = true
         }
     }
@@ -52,7 +52,11 @@ chaquopy {
         version = "3.13"
 
         pip {
+            // yt-dlp needs yt-dlp-ejs plus a JavaScript runtime to solve
+            // YouTube's n/sig challenges. A small QuickJS binary is shipped in
+            // jniLibs/arm64-v8a and passed to yt-dlp at runtime.
             install("yt-dlp")
+            install("yt-dlp-ejs")
         }
     }
 }

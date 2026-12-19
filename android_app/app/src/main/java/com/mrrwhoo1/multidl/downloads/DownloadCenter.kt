@@ -213,6 +213,25 @@ object DownloadCenter {
             }
         }
 
+        /**
+         * Returns the path of the bundled QuickJS binary.
+         *
+         * Android refuses to execute files from filesDir (noexec/SELinux), so the
+         * binary is shipped as a native library and unpacked by the system into
+         * nativeLibraryDir at install time. That directory is executable.
+         */
+        private fun ensureQuickJs(): String {
+            val name = System.mapLibraryName("multidl_qjs") // libmultidl_qjs.so
+            val target = File(appContext.applicationInfo.nativeLibraryDir, name)
+            check(target.isFile) { "Bundled QuickJS runtime is missing: ${target.absolutePath}" }
+            Log.d(
+                "MultiDL",
+                "QuickJS runtime: ${target.absolutePath}, ${target.length()} bytes, " +
+                    "executable=${target.canExecute()}"
+            )
+            return target.absolutePath
+        }
+
         /** Runs one download on the executor: Python downloads it, then it is saved to Downloads/MultiDL. */
         private fun runDownload(
             item: DownloadItem,
@@ -240,7 +259,14 @@ object DownloadCenter {
                             }
                         },
                         downloadDir.absolutePath,
-                        item.id
+                        item.id,
+                        youtubeCookieFile(appContext).absolutePath,
+                        try {
+                            ensureQuickJs()
+                        } catch (e: Exception) {
+                            Log.e("MultiDL", "Could not prepare QuickJS runtime", e)
+                            ""
+                        }
                     )
 
                     // Python reports "pause" or "cancel" here when the user stopped it.
