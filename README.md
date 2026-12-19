@@ -42,7 +42,7 @@ Paste a link, pick a format, download. No account needed, no ads and no tracking
 
 ## About
 
-MultiDL is a simple, friendly front end for [yt-dlp](https://github.com/yt-dlp/yt-dlp), with its own small extractor for TikTok photo posts. You paste a link, choose **HD**, **Data Saver**, **Audio** or **Photos**, and MultiDL downloads it straight to your phone. The download engine (yt-dlp) and the media tools (FFmpeg) are bundled inside the app, so your downloads are not sent to a server of mine and there is nothing to sign up for.
+MultiDL is a simple, friendly front end for [yt-dlp](https://github.com/yt-dlp/yt-dlp), with its own small extractor for TikTok photo posts. You paste a link, choose **HD**, **Data Saver** or **Audio**, and MultiDL downloads it straight to your phone. TikTok photo links are detected automatically, so there is no extra mode to pick. The download engine (yt-dlp) and the media tools (FFmpeg) are bundled inside the app, so your downloads are not sent to a server of mine and there is nothing to sign up for.
 
 Themes can be changed in Settings: **System**, **Light** or **Dark**, plus a separate colour theme. An optional YouTube sign-in screen is also there for the times YouTube asks for proof that you are not a bot.
 
@@ -69,7 +69,7 @@ The project started as a Python desktop app and is now growing into a family of 
 
 - Download video and audio from the sites supported by [yt-dlp](https://github.com/yt-dlp/yt-dlp) (see [Supported sites](#supported-sites)).
 - **TikTok photo posts**: paste a slideshow link and save every image as its own file in `Downloads/MultiDL`, where it appears in Recents and the Photos filter. A single photo with music can also be saved as a video. Explicit `/photo/` links are detected automatically, and short links are resolved first.
-- Four modes: **HD**, **Data Saver**, **Audio (MP3)** and **Photos** (TikTok only). See [Quality modes](#quality-modes).
+- Three modes: **HD**, **Data Saver** and **Audio (MP3)**. TikTok photo posts are detected automatically from the link. See [Quality modes](#quality-modes).
 - **Themes**: System, Light or Dark, plus separate colour themes in Settings.
 - **Optional YouTube sign-in**: if YouTube blocks a download with a bot check, sign in once inside the app. Cookies are saved automatically on your device and cleared when you sign out.
 - Runs entirely on your phone. No server of ours, no ads, no tracking.
@@ -120,9 +120,8 @@ YouTube sign-in can get around the "confirm you're not a bot" check, but it does
 | **HD** | The best video and the best audio available, merged into one file | `.mkv` (or the site's original format if the site already serves one combined file) |
 | **Data Saver** | The smallest video, with low-bitrate audio in the video's original language, for slow or limited data | `.mkv` (or the original format), with `(Data Saver)` added to the file name |
 | **Audio** | Sound only, converted to MP3 at 192 kbps | `.mp3` |
-| **Photos** | TikTok photo posts and slideshows only; every image is saved separately. For a single photo with music, MultiDL asks whether to save the image alone or the image plus audio as an `.mp4` video | Original image format, usually `.jpg`, `.png` or `.webp` |
 
-TikTok `/photo/` links are handled automatically, even if HD, Data Saver or Audio is selected. Short links are resolved first so the app can tell a photo post from a video. A single-photo post with background audio shows a choice: **Photo only** or **Photo + audio** (saved as an `.mp4` video). Posts with more than one photo always save the images only.
+TikTok `/photo/` links are detected automatically, whatever mode is selected, and every image is saved separately in its original format (usually `.jpg`, `.png` or `.webp`). Short links are resolved first so the app can tell a photo post from a video. A single-photo post with background audio shows a choice: **Photo only** or **Photo + audio**. The second option saves a widely playable `.mp4` video (H.264/AAC); posts with more than one photo always save the images only.
 
 `.mkv` can hold almost any video and audio combination without re-encoding, so merging is fast. A few older players cannot open `.mkv`; VLC and most modern players can. A supported media player is recommended.
 
@@ -227,7 +226,7 @@ Downloads are saved to `~/Downloads/multidl` as `.mp4` (video) or `.mp3` (audio)
 
 ## Roadmap
 
-- [x] **Android app**: HD, Data Saver, Audio and Photos modes, progress, history and in-app update notice.
+- [x] **Android app**: HD, Data Saver and Audio modes, automatic TikTok photo detection, progress, history and in-app update notice.
 - [x] **Themes**: System, Light and Dark, plus colour themes.
 - [x] **TikTok photo posts**: slideshows saved as separate images.
 - [x] **YouTube sign-in**: optional in-app sign-in with automatic cookie saving.
@@ -264,7 +263,7 @@ This section is for maintainers. The app finds out about new versions by reading
 ## Known limitations
 
 - Private, friends-only and group-only videos cannot be downloaded. YouTube sign-in can get past the bot check and may help with age-restricted videos you are allowed to watch, but it does not unlock private content.
-- Photo albums from Instagram, Facebook, X and other sites are not supported. **Photos** mode is TikTok-only for now.
+- Photo albums from Instagram, Facebook, X and other sites are not supported. Automatic photo detection is TikTok-only for now.
 - Sites change often. If one stops working, it usually needs a newer yt-dlp, which ships in the next app update.
 - Facebook and some other sites are less reliable than YouTube.
 - On Android 7 to 9, finished files are saved to the public `Downloads/MultiDL` folder using the legacy storage path. If the public save fails for some reason, the app falls back to app-private storage.

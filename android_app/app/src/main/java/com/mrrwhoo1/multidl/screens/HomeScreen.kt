@@ -49,7 +49,7 @@ internal fun HomeScreen(
                         onDownload: () -> Unit
 ) {
     val colors = LocalAppColors.current
-    val formats = listOf("HD", "Data Saver", "Audio", "Photos")
+    val formats = listOf("HD", "Data Saver", "Audio")
 
     Column(
         modifier = Modifier
@@ -123,7 +123,7 @@ internal fun HomeScreen(
             Spacer(modifier = Modifier.height(20.dp))
 
             Text(
-                text = "Video URL",
+                text = "URL",
                  color = colors.text,
                  fontWeight = FontWeight.SemiBold,
                  fontSize = 15.sp
@@ -136,7 +136,7 @@ internal fun HomeScreen(
                 onValueChange = onUrlChange,
                 modifier = Modifier.fillMaxWidth(),
                               placeholder = {
-                                  Text("https://example.com/video...", color = colors.muted)
+                                  Text("https://example.com/...", color = colors.muted)
                               },
                               singleLine = true,
                               trailingIcon = {
@@ -219,7 +219,6 @@ internal fun HomeScreen(
                                 text = when (format) {
                                     "HD" -> "Best quality"
                                     "Data Saver" -> "Smaller file"
-                                    "Photos" -> "TikTok photos"
                                     else -> "MP3 sound only"
                                 },
                                  color = colors.muted,
@@ -231,6 +230,14 @@ internal fun HomeScreen(
                     }
                 }
             }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Text(
+                text = "TikTok photo links are detected automatically — paste a /photo/ link to save the images.",
+                 color = colors.muted,
+                 fontSize = 12.sp
+            )
 
             Spacer(modifier = Modifier.height(24.dp))
 

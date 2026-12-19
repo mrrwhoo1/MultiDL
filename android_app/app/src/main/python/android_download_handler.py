@@ -557,22 +557,39 @@ def _run_ffmpeg(args):
 
 
 def _mux_photo_with_audio(image_path, audio_path, output_path, base_name):
-    """Turn one still image plus its TikTok music into an MP4 video."""
+    """Turn one still image plus its TikTok music into a widely playable MP4."""
     final_path = _unique_path(output_path, base_name, ".mp4")
     inputs = [
         "-y",
         "-loop", "1",
-        "-framerate", "1",
+        # A normal frame rate and frequent keyframes matter: some gallery apps
+        # seek before decoding and show a black frame if the only keyframe is
+        # at the very start (which is what a 1 fps "stillimage" encode gives).
+        "-framerate", "30",
         "-i", image_path,
         "-i", audio_path,
+    ]
+    common = [
+        # yuv420p (limited range) is what phone hardware decoders expect. Some
+        # TikTok images are full-range, which otherwise produces yuvj420p and
+        # shows black in gallery apps. Forcing even dimensions avoids libx264
+        # failures on odd-sized source images.
+        "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p",
+        "-pix_fmt", "yuv420p",
+        "-color_range", "tv",
+        "-g", "30",
+        "-c:a", "aac",
+        "-b:a", "192k",
+        "-shortest",
+        "-movflags", "+faststart",
     ]
 
     for video_encoder in ("libx264", "mpeg4"):
         args = list(inputs)
-        args += ["-c:v", video_encoder, "-pix_fmt", "yuv420p"]
+        args += ["-c:v", video_encoder]
         if video_encoder == "libx264":
-            args += ["-tune", "stillimage"]
-        args += ["-c:a", "aac", "-b:a", "192k", "-shortest", final_path]
+            args += ["-preset", "veryfast"]
+        args += common + [final_path]
         result = _run_ffmpeg(args)
         if result.startswith("SUCCESS"):
             return final_path
