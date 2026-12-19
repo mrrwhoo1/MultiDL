@@ -42,6 +42,85 @@ FFMPEG_MISSING = (
 )
 
 
+def _js_runtime_diagnostics(js_runtime_path="", ydl=None):
+    """Compact status of the JS runtime/EJS setup for failure messages."""
+    parts = []
+    try:
+        import yt_dlp_ejs
+
+        parts.append("ejs=" + str(getattr(yt_dlp_ejs, "version", "?")))
+        try:
+            from yt_dlp_ejs.yt import solver
+
+            parts.append(
+                "scripts=%d/%d" % (len(solver.core()), len(solver.lib()))
+            )
+        except Exception as e:
+            parts.append("scripts_err=" + type(e).__name__)
+    except Exception as e:
+        parts.append("ejs_err=" + type(e).__name__)
+
+    if js_runtime_path:
+        parts.append(
+            "qjs=%s file=%s exec=%s"
+            % (
+                os.path.basename(js_runtime_path),
+                os.path.isfile(js_runtime_path),
+                os.access(js_runtime_path, os.X_OK),
+            )
+        )
+        if os.path.isfile(js_runtime_path):
+            try:
+                proc = subprocess.run(
+                    [js_runtime_path, "--help"],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    timeout=15,
+                )
+                first = (proc.stdout or "").strip().splitlines()[:2]
+                parts.append("qjs_help=%s:%s" % (proc.returncode, first))
+            except Exception as e:
+                parts.append("qjs_run_err=%s:%s" % (type(e).__name__, str(e)[:80]))
+    else:
+        parts.append("qjs=none")
+
+    if ydl is not None:
+        try:
+            registered = []
+            for name, runtime in (getattr(ydl, "_js_runtimes", {}) or {}).items():
+                info = getattr(runtime, "info", None)
+                registered.append(
+                    "%s:%s/%s"
+                    % (name, getattr(info, "version", "?"), getattr(info, "supported", "?"))
+                )
+            parts.append("runtime=" + ("|".join(registered) or "none"))
+        except Exception as e:
+            parts.append("runtime_err=" + type(e).__name__)
+
+    return "diag[" + "; ".join(parts) + "]"
+
+
+def _cookie_diagnostics(cookie_file=""):
+    """Report whether saved YouTube cookies exist, without exposing their values."""
+    if not cookie_file:
+        return "cookies=none"
+    if not os.path.isfile(cookie_file):
+        return "cookies=missing"
+    try:
+        with open(cookie_file, encoding="utf-8") as handle:
+            names = []
+            for line in handle:
+                if not line or line.startswith("#"):
+                    continue
+                columns = line.rstrip("\n").split("\t")
+                if len(columns) >= 7:
+                    names.append(columns[5])
+        return "cookies=file:%d names=%s" % (len(names), ",".join(sorted(set(names))))
+    except Exception as e:
+        return "cookies_err=" + type(e).__name__
+
+
 # ---- Pause / Cancel support -------------------------------------------------
 # A caller (Kotlin on Android, or desktop code) can write "pause" or "cancel"
 # into _stop_requests for a download id. yt-dlp calls our progress hook many
@@ -606,6 +685,7 @@ def download(
             options["progress_hooks"] = [on_yt_dlp_progress]
 
             with yt_dlp.YoutubeDL(options) as ydl:
+                ydl_ref["ydl"] = ydl
                 info = ydl.extract_info(url, download=True)
 
                 downloads = info.get("requested_downloads") or []
