@@ -580,14 +580,17 @@ def _mux_photo_with_audio(image_path, audio_path, output_path, base_name):
     """Turn one still image plus its TikTok music into a widely playable MP4."""
     final_path = _unique_path(output_path, base_name, ".mp4")
     # A 1 fps "stillimage" encode has a single keyframe at frame 0, so gallery
-    # apps that seek to the middle of the video show a black frame. 30 fps with
-    # a keyframe every second makes the still visible wherever playback starts.
+    # apps that seek to the middle of the video show a black frame. A low frame
+    # rate with -g 1 makes every frame a keyframe, so the still is visible
+    # wherever playback starts. Keeping the frame rate low also makes the mux
+    # much faster on a phone (30 fps of a static image is a lot of needless
+    # encoding and can look like it is stuck at 90%).
     # Only standard FFmpeg options are used: the bundled FFmpegKit build has no
     # libx264, so encoder-private flags like -preset make the whole command fail.
     inputs = [
         "-y",
         "-loop", "1",
-        "-framerate", "30",
+        "-framerate", "2",
         "-i", image_path,
         "-i", audio_path,
     ]
@@ -598,16 +601,17 @@ def _mux_photo_with_audio(image_path, audio_path, output_path, base_name):
         "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p",
         "-pix_fmt", "yuv420p",
         "-color_range", "tv",
-        "-g", "30",
+        "-g", "2",
         "-c:a", "aac",
         "-b:a", "192k",
         "-shortest",
     ]
 
-    # Try every H.264 encoder this FFmpegKit build might expose, then mpeg4 as
-    # a last resort. Encoder-specific private options are deliberately avoided.
+    # Try the H.264 encoders this FFmpegKit build might expose, then mpeg4 as a
+    # last resort. h264_mediacodec is skipped because it can hang mid-encode on
+    # Android. Encoder-specific private options are deliberately avoided.
     last_error = ""
-    for video_encoder in ("libx264", "libopenh264", "h264_mediacodec", "mpeg4"):
+    for video_encoder in ("libx264", "libopenh264", "mpeg4"):
         args = list(inputs) + ["-c:v", video_encoder] + common + [final_path]
         result = _run_ffmpeg(args)
         if result.startswith("SUCCESS"):
