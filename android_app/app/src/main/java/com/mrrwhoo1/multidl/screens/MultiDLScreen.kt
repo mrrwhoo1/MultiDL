@@ -21,13 +21,18 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.content.pm.PackageInfoCompat
 import com.chaquo.python.Python
 import org.json.JSONObject
 
@@ -68,6 +73,96 @@ internal fun MultiDLScreen(
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     var youtubeCookiesReady by remember {
         mutableStateOf(youtubeCookieFile(activityContext).isFile)
+    }
+
+    // "What's new" is tied to the installed version so it appears on a fresh install or
+    // an upgrade, and stays dismissed once the person has seen or cancelled it.
+    val whatsNewPrefs = remember {
+        activityContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    }
+    val appVersionInfo = remember {
+        try {
+            activityContext.packageManager.getPackageInfo(activityContext.packageName, 0)
+        } catch (e: Exception) {
+            null
+        }
+    }
+    val appVersionCode = appVersionInfo?.let {
+        PackageInfoCompat.getLongVersionCode(it).toInt()
+    } ?: 0
+    val appVersionName = appVersionInfo?.versionName ?: "MultiDL"
+
+    var showWhatsNew by rememberSaveable {
+        mutableStateOf(
+            appVersionCode > 0 &&
+                whatsNewPrefs.getInt(KEY_LAST_SEEN_WHATS_NEW_VERSION, 0) < appVersionCode
+        )
+    }
+
+    // The bot-check prompt is driven by the failure text, but only once per failure.
+    var showYouTubeSignInPrompt by rememberSaveable { mutableStateOf(false) }
+    var handledYouTubeSignInError by rememberSaveable { mutableStateOf("") }
+
+    // yt-dlp puts its real error in the message, prefixed by diagnostics such as
+    // "cookies=missing". Match YouTube bot/session failures without firing on unrelated errors.
+    fun isYouTubeSignInRequiredError(text: String): Boolean {
+        val lower = text.lowercase()
+        if (!lower.contains("youtube") && !lower.contains("youtu.be")) return false
+
+        // Python prefixes failures as "diag[...] | cookies=... | <real reason>".
+        // Only the real reason should trigger the prompt; saved-cookie diagnostics
+        // are present on ordinary errors too.
+        val parts = text.split(" | ", limit = 3)
+        val reason = parts.getOrNull(2)?.lowercase() ?: lower
+        val diagnostics = parts.getOrNull(1)?.lowercase().orEmpty()
+
+        val asksForSignIn = reason.contains("sign in") ||
+            reason.contains("not a bot") ||
+            reason.contains("bot check") ||
+            reason.contains("login required") ||
+            reason.contains("cookie") ||
+            reason.contains("session")
+
+        val looksLikeMissingCookieGate =
+            (diagnostics.contains("cookies=none") || diagnostics.contains("cookies=missing")) &&
+                (reason.contains("403") || reason.contains("forbidden") || reason.contains("bot"))
+
+        return asksForSignIn || looksLikeMissingCookieGate
+    }
+
+    fun dismissWhatsNew(openSettings: Boolean) {
+        whatsNewPrefs.edit()
+            .putInt(KEY_LAST_SEEN_WHATS_NEW_VERSION, appVersionCode)
+            .apply()
+        showWhatsNew = false
+        if (openSettings) screen = Screen.Settings
+
+        // If a YouTube failure arrived while the dialog was open, show it afterwards.
+        if (message.isNotBlank() &&
+            handledYouTubeSignInError != message &&
+            isYouTubeSignInRequiredError(message)
+        ) {
+            showYouTubeSignInPrompt = true
+        }
+    }
+
+    fun handleYouTubeSignInPrompt(goToLogin: Boolean) {
+        handledYouTubeSignInError = message
+        showYouTubeSignInPrompt = false
+        if (goToLogin) {
+            DownloadCenter.setMessage("")
+            screen = Screen.YouTubeLogin
+        }
+    }
+
+    LaunchedEffect(message) {
+        if (!showWhatsNew &&
+            message.isNotBlank() &&
+            handledYouTubeSignInError != message &&
+            isYouTubeSignInRequiredError(message)
+        ) {
+            showYouTubeSignInPrompt = true
+        }
     }
 
     fun refreshDownloads() {
@@ -474,6 +569,9 @@ internal fun MultiDLScreen(
     fun startDownload() {
         val submittedUrl = url.trim()
 
+        // A new attempt can show the sign-in prompt again, even for the same error text.
+        handledYouTubeSignInError = ""
+
         when {
             submittedUrl.isBlank() -> {
                 DownloadCenter.setMessage("Enter a link first.")
@@ -564,6 +662,69 @@ internal fun MultiDLScreen(
         )
     }
 
+    val dialogColors = LocalAppColors.current
+
+    if (showWhatsNew) {
+        AlertDialog(
+            onDismissRequest = { dismissWhatsNew(false) },
+            title = { Text("What's new in MultiDL $appVersionName") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "New themes — pick System, Light or Dark, then choose a colour theme in Settings.",
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "YouTube sign-in — sign in once in the app to avoid “Sign in to confirm you're not a bot” errors.",
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Your YouTube sign-in stays on this device and is only used to let YouTube allow downloads.",
+                        color = dialogColors.muted
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { dismissWhatsNew(true) }) {
+                    Text("Try them now")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { dismissWhatsNew(false) }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showYouTubeSignInPrompt) {
+        AlertDialog(
+            onDismissRequest = { handleYouTubeSignInPrompt(false) },
+            title = { Text("YouTube needs a sign-in") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "This download failed because YouTube wants confirmation that you're not a bot. Sign in once inside MultiDL and we'll use the session cookie only for downloads."
+                    )
+                    Text(
+                        text = "Privacy: you sign in directly with YouTube. MultiDL does not log, upload or share your account details.",
+                        color = dialogColors.muted
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { handleYouTubeSignInPrompt(true) }) {
+                    Text("Sign in")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { handleYouTubeSignInPrompt(false) }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     AppBackground {
         when (screen) {
             Screen.Home -> HomeScreen(
@@ -624,7 +785,8 @@ internal fun MultiDLScreen(
 
             Screen.YouTubeLogin -> YouTubeLoginScreen(
                 onBack = { screen = Screen.Settings },
-                onSaved = { youtubeCookiesReady = true }
+                onSaved = { youtubeCookiesReady = true },
+                onSignedOut = { youtubeCookiesReady = false }
             )
 
             Screen.About -> AboutScreen(

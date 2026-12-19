@@ -196,7 +196,7 @@ internal fun SettingsScreen(
                             text = if (youtubeSignedIn)
                                 "Signed in — cookies are used for YouTube downloads"
                             else
-                                "Sign in to avoid YouTube's bot check",
+                                "Sign in once — cookies save automatically",
                             color = colors.muted,
                             fontSize = 13.sp
                         )

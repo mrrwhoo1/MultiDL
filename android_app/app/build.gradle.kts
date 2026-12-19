@@ -13,8 +13,8 @@ android {
         applicationId = "com.mrrwhoo1.multidl"
         minSdk = 24
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
 
         // Only 64-bit ARM phones (almost every real phone). Leaving out x86_64, which is
         // only used by emulators and Intel Chromebooks, removes about 50 MB from the APK.
