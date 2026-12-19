@@ -335,6 +335,9 @@ object DownloadCenter {
             }
 
             val resolver = appContext.contentResolver
+            // The Downloads collection accepts Download/MultiDL for every MIME type.
+            // Images/Videos/Audio collections only allow their own roots (DCIM, Pictures,
+            // Movies, Music), so they cannot be used with a Download RELATIVE_PATH.
             val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
             val uri = resolver.insert(collection, values) ?: return false
 
@@ -356,6 +359,11 @@ object DownloadCenter {
             } catch (e: Exception) {
                 resolver.delete(uri, null, null)
                 throw e
+            } finally {
+                // Temp source is owned by the app; remove it after copy attempt.
+                if (sourceFile.exists()) {
+                    sourceFile.delete()
+                }
             }
         }
 
@@ -393,6 +401,7 @@ object DownloadCenter {
                 Log.w("MultiDL", "Media scan failed for ${destination.name}: ${e.message}")
             }
 
+            if (sourceFile.exists()) sourceFile.delete()
             return true
         }
 
