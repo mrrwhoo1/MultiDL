@@ -104,7 +104,8 @@ internal fun MultiDLScreen(
             listOf(
                 QuerySpec(MediaStore.Downloads.EXTERNAL_CONTENT_URI, relSelection, relArgs),
                 QuerySpec(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, relSelection, relArgs),
-                QuerySpec(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, relSelection, relArgs)
+                QuerySpec(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, relSelection, relArgs),
+                QuerySpec(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, relSelection, relArgs)
             )
         } else {
             @Suppress("DEPRECATION")
@@ -116,7 +117,8 @@ internal fun MultiDLScreen(
             listOf(
                 QuerySpec(MediaStore.Files.getContentUri("external"), dataSelection, dataArgs),
                 QuerySpec(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, dataSelection, dataArgs),
-                QuerySpec(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, dataSelection, dataArgs)
+                QuerySpec(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, dataSelection, dataArgs),
+                QuerySpec(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, dataSelection, dataArgs)
             )
         }
 
@@ -175,7 +177,8 @@ internal fun MultiDLScreen(
         if (Build.VERSION.SDK_INT >= 33) {
             arrayOf(
                 Manifest.permission.READ_MEDIA_VIDEO,
-                Manifest.permission.READ_MEDIA_AUDIO
+                Manifest.permission.READ_MEDIA_AUDIO,
+                Manifest.permission.READ_MEDIA_IMAGES
             )
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
@@ -470,7 +473,7 @@ internal fun MultiDLScreen(
 
         when {
             submittedUrl.isBlank() -> {
-                DownloadCenter.setMessage("Enter a video URL first.")
+                DownloadCenter.setMessage("Enter a link first.")
             }
 
             !isSafeHttpUrl(submittedUrl) -> {
@@ -478,7 +481,7 @@ internal fun MultiDLScreen(
             }
 
             // A link with list= in it: it is a playlist, or a video inside one.
-            hasPlaylistParameter(submittedUrl) -> {
+            hasPlaylistParameter(submittedUrl) && selectedFormat != "Photos" -> {
                 DownloadCenter.setMessage("")
 
                 if (isPurePlaylistLink(submittedUrl)) {

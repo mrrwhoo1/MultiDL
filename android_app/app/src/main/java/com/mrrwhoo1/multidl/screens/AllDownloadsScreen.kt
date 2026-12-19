@@ -25,10 +25,11 @@ internal fun AllDownloadsScreen(
     var selectedUris by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showBulkDeleteDialog by remember { mutableStateOf(false) }
 
-    // Audio files are identified by their MIME type; everything else is treated as video.
+    // Files are identified by MIME type.
     val filteredFiles = when (selectedFilter) {
         "Video" -> files.filter { it.mimeType.startsWith("video/", ignoreCase = true) }
         "Audio" -> files.filter { it.mimeType.startsWith("audio/", ignoreCase = true) }
+        "Photos" -> files.filter { it.mimeType.startsWith("image/", ignoreCase = true) }
         else -> files
     }
 
@@ -101,7 +102,7 @@ internal fun AllDownloadsScreen(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            listOf("All", "Video", "Audio").forEach { filter ->
+            listOf("All", "Video", "Audio", "Photos").forEach { filter ->
                 FilterChip(
                     selected = selectedFilter == filter,
                     onClick = { selectedFilter = filter },
@@ -129,6 +130,7 @@ internal fun AllDownloadsScreen(
                         files.isEmpty() -> "No downloads yet.\nDownloaded files will appear here."
                         selectedFilter == "Video" -> "No video downloads yet."
                         selectedFilter == "Audio" -> "No audio downloads yet."
+                        selectedFilter == "Photos" -> "No photo downloads yet."
                         else -> "No downloads to show."
                     },
                      color = colors.muted

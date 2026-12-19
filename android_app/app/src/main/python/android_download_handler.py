@@ -27,6 +27,9 @@ import os
 import json
 import glob  # Used to find patterns in file names like *.mp3..
 import shutil
+import re
+import subprocess
+import urllib.request
 import yt_dlp
 from urllib.parse import urlparse, urlunparse, parse_qsl, urlencode
 from yt_dlp import version as ytdlp_version
@@ -69,8 +72,12 @@ def register_partial_files(download_id, output_path):
                 known.add(path)
 
 
-def _delete_partial_files(download_id):
+def _delete_partial_files(download_id, keep_partials=False):
     for path in _partial_files.pop(download_id, set()):
+        # On pause we keep yt-dlp/browser partials (.part/.ytdl) so resume can continue,
+        # but remove completed temp photo files to avoid orphan leaks (photo resumes restart).
+        if keep_partials and (path.endswith(".part") or path.endswith(".ytdl") or ".part-Frag" in path):
+            continue
         for leftover in (path, path + ".ytdl"):
             if os.path.isfile(leftover):
                 os.remove(leftover)
@@ -128,6 +135,322 @@ def _unique_path(output_path, base, extension):
         n += 1
 
 
+# ---- TikTok photo fallback engine ------------------------------------------
+# yt-dlp (bundled) does not support TikTok /photo/ slideshow posts, so this
+# small stdlib-only extractor handles them. No external deps / no gallery-dl.
+
+
+def _is_tiktok_url(url):
+    host = (urlparse(url).hostname or "").lower()
+    return (
+        host == "tiktok.com"
+        or host.endswith(".tiktok.com")
+    )
+
+
+def _is_tiktok_photo_url(url):
+    if not _is_tiktok_url(url):
+        return False
+    return "/photo/" in (urlparse(url).path or "").lower()
+
+
+def _resolve_tiktok_short_url(url, timeout=30):
+    """Follow TikTok short links (vm/vt.tiktok.com) to the real post URL."""
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if host not in ("vm.tiktok.com", "vt.tiktok.com"):
+        return url
+    try:
+        req = urllib.request.Request(
+            url,
+            headers={
+                # TikTok's desktop WAF often challenges scripted clients; the
+                # mobile/iPhone UA reliably returns post rehydration data.
+                "User-Agent": (
+                    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
+                    "AppleWebKit/605.1.15 (KHTML, like Gecko) "
+                    "Version/17.0 Mobile/15E148 Safari/604.1"
+                ),
+                "Accept-Language": "en-US,en;q=0.9",
+            },
+            method="HEAD",
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            resolved = resp.geturl()
+        return resolved or url
+    except Exception:
+        return url
+
+
+def _http_get_text(url, timeout=30):
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": (
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
+                "AppleWebKit/605.1.15 (KHTML, like Gecko) "
+                "Version/17.0 Mobile/15E148 Safari/604.1"
+            ),
+            "Accept-Language": "en-US,en;q=0.9",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        final_url = resp.geturl()
+        charset = resp.headers.get_content_charset() or "utf-8"
+        body = resp.read().decode(charset, errors="replace")
+    return final_url, body
+
+
+def _find_tiktok_image_post(obj):
+    # Walk parsed JSON looking for an itemStruct-like dict containing imagePost.images.
+    stack = [obj]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, dict):
+            image_post = cur.get("imagePost")
+            if isinstance(image_post, dict) and isinstance(image_post.get("images"), list):
+                return cur
+            stack.extend(cur.values())
+        elif isinstance(cur, list):
+            stack.extend(cur)
+    return None
+
+
+def _extract_tiktok_photo_post(url):
+    """Return (title, image_urls, final_url) for a public TikTok photo/slideshow post."""
+    # TikTok only serves post data on /video/ links; /photo/ pages are SEO shells.
+    parsed = urlparse(url)
+    path = parsed.path or ""
+    if "/photo/" in path.lower():
+        path = path.replace("/photo/", "/video/", 1)
+    # _r / _t are short-link redirect tokens; TikTok serves a login shell when
+    # they are present, so drop them before requesting the post page.
+    query = urlencode(
+        [(k, v) for k, v in parse_qsl(parsed.query) if k not in ("_r", "_t")]
+    )
+    url = urlunparse(parsed._replace(path=path, query=query))
+
+    final_url, body = _http_get_text(url)
+
+    data = None
+    m = re.search(
+        r'<script[^>]*id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>(.*?)</script>',
+        body,
+        re.DOTALL,
+    )
+    if m:
+        try:
+            data = json.loads(m.group(1))
+        except Exception:
+            data = None
+
+    post = _find_tiktok_image_post(data) if data is not None else None
+
+    if post is None:
+        # Newer TikTok pages put the post in <script id="api-data">.
+        m_api = re.search(
+            r'<script[^>]*id="api-data"[^>]*>(.*?)</script>', body, re.DOTALL
+        )
+        if m_api:
+            try:
+                api = json.loads(m_api.group(1))
+                detail = api.get("videoDetail") if isinstance(api, dict) else None
+                item = ((detail.get("itemInfo") or {}).get("itemStruct")) if isinstance(detail, dict) else None
+                if isinstance(item, dict):
+                    post = item
+            except Exception:
+                post = None
+
+    if post is None:
+        m2 = re.search(r'<script[^>]*id="SIGI_STATE"[^>]*>(.*?)</script>', body, re.DOTALL)
+        if m2:
+            try:
+                sigi = json.loads(m2.group(1))
+                items = (sigi.get("ItemModule") or {}) if isinstance(sigi, dict) else {}
+                if isinstance(items, dict) and items:
+                    post = next(iter(items.values()))
+            except Exception:
+                post = None
+
+    if not isinstance(post, dict):
+        raise RuntimeError(
+            "Couldn't read this TikTok post. Make sure the link is a public TikTok photo post."
+        )
+
+    image_post = post.get("imagePost")
+    images = image_post.get("images") if isinstance(image_post, dict) else None
+    if not isinstance(images, list) or not images:
+        raise RuntimeError(
+            "This TikTok link doesn't look like a photo post (or TikTok changed the page format). "
+            "Video links still work in HD/Data Saver/Audio modes."
+        )
+
+    image_urls = []
+    for img in images:
+        if not isinstance(img, dict):
+            continue
+        image_url = img.get("imageURL") or {}
+        url_list = image_url.get("urlList") if isinstance(image_url, dict) else None
+        chosen = None
+        if isinstance(url_list, list):
+            for candidate in url_list:
+                if isinstance(candidate, str) and candidate.startswith("http"):
+                    chosen = candidate
+                    # Prefer normal image formats over webp/heic variants when possible.
+                    lower = candidate.lower()
+                    if ".jpeg" in lower or ".jpg" in lower or ".png" in lower:
+                        break
+        if chosen:
+            image_urls.append(chosen)
+
+    # De-duplicate while preserving order.
+    seen = set()
+    deduped = []
+    for u in image_urls:
+        if u not in seen:
+            seen.add(u)
+            deduped.append(u)
+    image_urls = deduped
+
+    if not image_urls:
+        raise RuntimeError("Couldn't find photo URLs in this TikTok post.")
+
+    title = (post.get("desc") or post.get("title") or "").strip()
+    if not title:
+        title = f"TikTok photos {post.get('id', '')}".strip()
+
+    return title, image_urls, final_url
+
+
+def _guess_image_extension(url, content_type):
+    ctype = (content_type or "").lower().split(";", 1)[0].strip()
+    if ctype in ("image/jpeg", "image/jpg"):
+        return ".jpg"
+    if ctype == "image/png":
+        return ".png"
+    if ctype == "image/webp":
+        return ".webp"
+    if ctype == "image/gif":
+        return ".gif"
+
+    path = (urlparse(url).path or "").lower()
+    for ext in (".jpg", ".jpeg", ".png", ".webp", ".gif"):
+        if path.endswith(ext):
+            return ".jpg" if ext == ".jpeg" else ext
+    # TikTok image URLs often have no extension; JPEG is the safest default.
+    return ".jpg"
+
+
+def _download_file(url, dest_path, download_id, report, check_stop, start_pct, end_pct, label):
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/124.0.0.0 Safari/537.36"
+            ),
+            "Referer": "https://www.tiktok.com/",
+            "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+        },
+    )
+    part_path = dest_path + ".part"
+    _partial_files.setdefault(download_id, set()).add(part_path)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            total = int(resp.headers.get("Content-Length") or 0)
+            content_type = resp.headers.get("Content-Type", "")
+            downloaded = 0
+            chunk_size = 64 * 1024
+            with open(part_path, "wb") as out:
+                while True:
+                    check_stop()
+                    chunk = resp.read(chunk_size)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    downloaded += len(chunk)
+                    if total > 0:
+                        frac = min(1.0, downloaded / total)
+                        pct = start_pct + (end_pct - start_pct) * frac
+                        report(pct, label)
+                    else:
+                        report(start_pct, label)
+        os.replace(part_path, dest_path)
+        try:
+            _partial_files.get(download_id, set()).discard(part_path)
+        except Exception:
+            pass
+        return content_type
+    except Exception:
+        # Keep .part on pause/stop; cancel cleanup removes tracked partials.
+        raise
+
+
+def _download_tiktok_photos(url, output_path, download_id, report, check_stop):
+    report(0, "Reading TikTok photo post…")
+    title, image_urls, _final = _extract_tiktok_photo_post(url)
+    total = len(image_urls)
+    if total == 0:
+        raise RuntimeError("No photos found in this TikTok post.")
+
+    safe_title = safe_filename(title, "tiktok_photos")
+    saved_paths = []
+
+    try:
+        for idx, image_url in enumerate(image_urls, start=1):
+            check_stop()
+            start_pct = ((idx - 1) / total) * 100
+            end_pct = (idx / total) * 100
+            report(start_pct, f"Downloading photo {idx}/{total}…")
+
+            tmp_name = f"{download_id}_photo_{idx}.img"
+            tmp_path = os.path.join(output_path, tmp_name)
+            content_type = _download_file(
+                image_url,
+                tmp_path,
+                download_id,
+                report,
+                check_stop,
+                start_pct,
+                end_pct,
+                f"Downloading photo {idx}/{total}…",
+            )
+            ext = _guess_image_extension(image_url, content_type)
+            base = safe_title if total == 1 else f"{safe_title} ({idx})"
+            final_path = _unique_path(output_path, base, ext)
+            if os.path.abspath(tmp_path) != os.path.abspath(final_path):
+                os.replace(tmp_path, final_path)
+            saved_paths.append(final_path)
+            report(end_pct, f"Downloaded photo {idx}/{total}")
+
+        report(100, "Complete")
+        return {
+            "success": True,
+            "title": title,
+            "file_path": saved_paths[0] if saved_paths else "",
+            "file_paths": saved_paths,
+            "media_type": "image",
+            "count": len(saved_paths),
+        }
+    except Exception:
+        # Remove any completed temp images from a failed/cancelled carousel.
+        for p in saved_paths:
+            try:
+                if os.path.isfile(p):
+                    os.remove(p)
+            except Exception:
+                pass
+        # Also remove in-flight temp file for this download if present.
+        for p in glob.glob(os.path.join(output_path, f"{download_id}_photo_*.img")):
+            try:
+                if os.path.isfile(p):
+                    os.remove(p)
+            except Exception:
+                pass
+        raise
+
+
 class _CollectLogger:
     """Collects yt-dlp warnings so failures can explain themselves. the method names are identified by ytdlp, changing them results in errors."""
 
@@ -162,18 +485,9 @@ def download(f, url, progress_hook=None, output_path=None, download_id=""):
         os.makedirs(output_path, exist_ok=True)
         url = clean_url(url)
 
-        common_options = {
-            "noplaylist": True,
-            "quiet": True,
-            "no_warnings": True,
-            "overwrites": True,
-            "logger": logger,  # This is where the above class is used to provide warnings.
-            # Social sites drop connections now and then; retry instead of failing.
-            "retries": 5,
-            "fragment_retries": 5,
-            "extractor_retries": 3,
-            "socket_timeout": 30,
-        }
+        # Short links hide the post type; resolve them first so a /photo/ post is detected.
+        if _is_tiktok_url(url):
+            url = clean_url(_resolve_tiktok_short_url(url))
 
         def report(percent, status):
             if progress_hook is None:
@@ -194,6 +508,45 @@ def download(f, url, progress_hook=None, output_path=None, download_id=""):
         def check_stop():
             if _stop_requests.get(download_id):
                 raise DownloadStopped()
+
+        # TikTok photo/slideshow downloads (no yt-dlp, no FFmpeg).
+        # This is the fallback engine path for media yt-dlp doesn't support.
+        if f == "Photos":
+            if not _is_tiktok_url(url):
+                raise RuntimeError(
+                    "Photo downloads currently support TikTok photo posts only. "
+                    "For other sites, use HD/Data Saver/Audio for video/audio links."
+                )
+            return _download_tiktok_photos(url, output_path, download_id, report, check_stop)
+
+        # Auto-handle TikTok /photo/ links even when a video/audio mode is selected.
+        if _is_tiktok_photo_url(url):
+            return _download_tiktok_photos(url, output_path, download_id, report, check_stop)
+
+        common_options = {
+            "noplaylist": True,
+            "quiet": True,
+            "no_warnings": True,
+            "overwrites": True,
+            "logger": logger,  # This is where the above class is used to provide warnings.
+            # Social sites drop connections now and then; retry instead of failing.
+            "retries": 5,
+            "fragment_retries": 5,
+            "extractor_retries": 3,
+            "socket_timeout": 30,
+        }
+
+        # Cookies saved by the in-app YouTube sign-in screen. These let yt-dlp
+        # get past "Sign in to confirm you're not a bot" on signed-in sessions.
+        if cookie_file and os.path.isfile(cookie_file):
+            common_options["cookiefile"] = cookie_file
+
+        # yt-dlp's EJS solver needs a real JavaScript runtime for YouTube's
+        # n/sig challenges. Point it at the bundled QuickJS binary.
+        if js_runtime_path and os.path.isfile(js_runtime_path):
+            common_options["js_runtimes"] = {
+                "quickjs": {"path": js_runtime_path}
+            }
 
         def run_ffmpeg(args):
             from com.mrrwhoo1.multidl import FfmpegBridge
@@ -426,6 +779,9 @@ def download(f, url, progress_hook=None, output_path=None, download_id=""):
         if stop_reason:
             if stop_reason == "cancel":
                 _delete_partial_files(download_id)
+            else:
+                # pause/network: keep resumable partials, clean up completed temp files.
+                _delete_partial_files(download_id, keep_partials=True)
             return {
                 "success": False,
                 "stopped": stop_reason,
@@ -433,16 +789,31 @@ def download(f, url, progress_hook=None, output_path=None, download_id=""):
                 "file_path": "",
             }
 
+        # Last-resort fallback: yt-dlp can't read TikTok /photo/ posts, but our
+        # stdlib engine can. Cover resolved links and short links that redirect late.
+        if (
+            f != "Photos"
+            and _is_tiktok_url(url)
+            and ("Unsupported URL" in str(e) or "photo/" in str(e).lower())
+        ):
+            try:
+                return _download_tiktok_photos(url, output_path, download_id, report, check_stop)
+            except Exception as photo_error:
+                e = photo_error
+
         # Put the real reason on screen: error text, any yt-dlp warnings
-        # (e.g. "login required"), and which yt-dlp version is running.
+        # (e.g. "login required"), and diagnostics for the JS runtime/EJS setup.
         message = str(e).strip() or e.__class__.__name__
         notes = " | ".join(logger.warnings[-3:])
         if notes:
             message = f"{message} [{notes}]"
+        diag = _js_runtime_diagnostics(js_runtime_path, ydl_ref.get("ydl"))
+        cookies = _cookie_diagnostics(cookie_file)
+        message = f"{diag} | {cookies} | {message[:600]}"
 
         return {
             "success": False,
-            "title": f"{message[:500]} (yt-dlp {ytdlp_version.__version__})",
+            "title": f"{message[:1000]} (yt-dlp {ytdlp_version.__version__})",
             "file_path": "",
         }
 

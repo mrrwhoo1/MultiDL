@@ -253,17 +253,31 @@ object DownloadCenter {
 
                     val success = result.callAttr("get", "success").toBoolean()
                     val title = result.callAttr("get", "title").toString()
-                    val filePath = result.callAttr("get", "file_path").toString()
+                    val filePath = result.callAttr("get", "file_path")?.toString().orEmpty()
+
+                    val paths = mutableListOf<String>()
+                    val filePathsObj = result.callAttr("get", "file_paths")
+                    if (filePathsObj != null && filePathsObj.toString() != "None") {
+                        try {
+                            for (p in filePathsObj.asList()) {
+                                val s = p?.toString().orEmpty()
+                                if (s.isNotBlank()) paths.add(s)
+                            }
+                        } catch (_: Exception) {
+                            // fall back to single file_path
+                        }
+                    }
+                    if (paths.isEmpty() && filePath.isNotBlank()) paths.add(filePath)
 
                     var savedToPublicDownloads = false
 
                     if (success) {
-                        val sourceFile = File(filePath)
-                        if (sourceFile.isFile) {
+                        val sourceFiles = paths.map { File(it) }.filter { it.isFile }
+                        if (sourceFiles.isNotEmpty()) {
                             savedToPublicDownloads = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                saveToPublicDownloadsQ(sourceFile)
+                                saveFilesToPublicDownloadsQ(sourceFiles)
                             } else {
-                                saveToPublicDownloadsLegacy(sourceFile)
+                                saveFilesToPublicDownloadsLegacy(sourceFiles)
                             }
                         }
                     }
@@ -321,8 +335,30 @@ object DownloadCenter {
                 "opus", "ogg" -> "audio/ogg"
                 "wav" -> "audio/wav"
                 "flac" -> "audio/flac"
+                "jpg", "jpeg" -> "image/jpeg"
+                "png" -> "image/png"
+                "webp" -> "image/webp"
+                "gif" -> "image/gif"
                 else -> "application/octet-stream"
             }
+        }
+
+        private fun saveFilesToPublicDownloadsQ(sourceFiles: List<File>): Boolean {
+            var allSaved = true
+            for (sourceFile in sourceFiles) {
+                val ok = saveToPublicDownloadsQ(sourceFile)
+                if (!ok) allSaved = false
+            }
+            return allSaved
+        }
+
+        private fun saveFilesToPublicDownloadsLegacy(sourceFiles: List<File>): Boolean {
+            var allSaved = true
+            for (sourceFile in sourceFiles) {
+                val ok = saveToPublicDownloadsLegacy(sourceFile)
+                if (!ok) allSaved = false
+            }
+            return allSaved
         }
 
         private fun saveToPublicDownloadsQ(sourceFile: File): Boolean {

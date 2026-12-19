@@ -55,10 +55,11 @@ internal fun ActiveDownloadsScreen(
         }
     }
 
-    // Audio downloads use the Audio format. HD and Data Saver are video downloads.
+    // Filter by download format/type.
     val filteredDownloads = when (selectedFilter) {
-        "Video" -> unfinished.filter { !it.format.equals("Audio", ignoreCase = true) }
+        "Video" -> unfinished.filter { it.format.equals("HD", ignoreCase = true) || it.format.equals("Data Saver", ignoreCase = true) }
         "Audio" -> unfinished.filter { it.format.equals("Audio", ignoreCase = true) }
+        "Photos" -> unfinished.filter { it.format.equals("Photos", ignoreCase = true) }
         else -> unfinished
     }
 
@@ -99,7 +100,7 @@ internal fun ActiveDownloadsScreen(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            listOf("All", "Video", "Audio").forEach { filter ->
+            listOf("All", "Video", "Audio", "Photos").forEach { filter ->
                 FilterChip(
                     selected = selectedFilter == filter,
                     onClick = { selectedFilter = filter },
