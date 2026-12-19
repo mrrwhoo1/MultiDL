@@ -5,7 +5,7 @@ Called from Kotlin through Chaquopy. It downloads media with yt-dlp and uses
 the Android FFmpeg bridge (FfmpegBridge.executeArguments) for MP3 conversion
 and video/audio merging.
 
-    download(f, url, progress_hook=None, output_path=None, download_id="") -> {
+    download(f, url, progress_hook=None, output_path=None, download_id="", cookie_file="", js_runtime_path="") -> {
         "success":   True / False,
         "title":     video title (or the error text when success is False),
         "file_path": path of the finished file ("" on failure),
@@ -470,8 +470,17 @@ class _CollectLogger:
         pass
 
 
-def download(f, url, progress_hook=None, output_path=None, download_id=""):
+def download(
+    f,
+    url,
+    progress_hook=None,
+    output_path=None,
+    download_id="",
+    cookie_file="",
+    js_runtime_path="",
+):
     logger = _CollectLogger()
+    ydl_ref = {}
 
     # A fresh start or a resume: forget any old stop request.
     # setdefault (not "= set()") so a resume keeps the .part files it already knows about.

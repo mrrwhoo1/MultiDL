@@ -66,6 +66,9 @@ internal fun MultiDLScreen(
 
     val activityContext = LocalContext.current
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    var youtubeCookiesReady by remember {
+        mutableStateOf(youtubeCookieFile(activityContext).isFile)
+    }
 
     fun refreshDownloads() {
         val resolver = activityContext.contentResolver
@@ -503,7 +506,7 @@ internal fun MultiDLScreen(
     // System back gesture: About and Licences return to Settings.
     BackHandler(enabled = screen != Screen.Home) {
         screen = when (screen) {
-            Screen.About, Screen.Licences -> Screen.Settings
+            Screen.About, Screen.Licences, Screen.YouTubeLogin -> Screen.Settings
             else -> Screen.Home
         }
     }
@@ -611,10 +614,17 @@ internal fun MultiDLScreen(
                 onThemeModeChange = onThemeModeChange,
                 accentTheme = accentTheme,
                 onAccentThemeChange = onAccentThemeChange,
+                youtubeSignedIn = youtubeCookiesReady,
+                onOpenYouTubeLogin = { screen = Screen.YouTubeLogin },
                 onOpenAbout = { screen = Screen.About },
                 onOpenLicences = { screen = Screen.Licences },
                 onSendFeedback = { sendFeedbackEmail() },
                                               onBack = { screen = Screen.Home }
+            )
+
+            Screen.YouTubeLogin -> YouTubeLoginScreen(
+                onBack = { screen = Screen.Settings },
+                onSaved = { youtubeCookiesReady = true }
             )
 
             Screen.About -> AboutScreen(

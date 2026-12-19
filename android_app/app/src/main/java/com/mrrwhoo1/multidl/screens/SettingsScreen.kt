@@ -24,6 +24,8 @@ internal fun SettingsScreen(
     onThemeModeChange: (ThemeMode) -> Unit,
     accentTheme: AccentTheme,
     onAccentThemeChange: (AccentTheme) -> Unit,
+                           youtubeSignedIn: Boolean,
+                           onOpenYouTubeLogin: () -> Unit,
                            onOpenAbout: () -> Unit,
                            onOpenLicences: () -> Unit,
                            onSendFeedback: () -> Unit,
@@ -167,6 +169,43 @@ internal fun SettingsScreen(
                 }
 
                 // Thin divider
+                Box(
+                    modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .height(1.dp)
+                    .background(colors.border.copy(alpha = 0.4f))
+                )
+
+                // YouTube sign-in row. Saves cookies so YouTube's bot check can be skipped.
+                Row(
+                    modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenYouTubeLogin() }
+                    .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "YouTube sign-in",
+                            color = colors.text,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 16.sp
+                        )
+                        Text(
+                            text = if (youtubeSignedIn)
+                                "Signed in — cookies are used for YouTube downloads"
+                            else
+                                "Sign in to avoid YouTube's bot check",
+                            color = colors.muted,
+                            fontSize = 13.sp
+                        )
+                    }
+
+                    Text("›", color = colors.muted, fontSize = 22.sp)
+                }
+
+                // Divider between YouTube sign-in and About.
                 Box(
                     modifier = Modifier
                     .fillMaxWidth()

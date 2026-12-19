@@ -13,7 +13,7 @@ interface DownloadProgressListener {
 internal const val PREFS_NAME = "multidl_settings"
 internal const val KEY_DARK_THEME = "dark_theme"
 
-internal enum class Screen { Home, AllDownloads, ActiveDownloads, Settings, About, Licences }
+internal enum class Screen { Home, AllDownloads, ActiveDownloads, Settings, About, Licences, YouTubeLogin }
 
 internal data class DownloadedMedia(
     val name: String,
