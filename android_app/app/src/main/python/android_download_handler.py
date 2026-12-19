@@ -563,26 +563,27 @@ def _ffmpeg_error(result):
         "error", "invalid", "unrecognized", "no such", "failed",
         "cannot", "could not", "not found", "unknown", "unable",
     )
+    banner = ("configuration:", "ffmpeg version", "libav", "built with gcc", "copyright (c)")
     errors = [
         line for line in lines
-        if "configuration:" not in line.lower()
+        if not any(b in line.lower() for b in banner)
         and any(marker in line.lower() for marker in markers)
     ]
     if errors:
         return " | ".join(errors[-4:])[:700]
     # No obvious error text: show the last few real lines, skipping the banner.
-    useful = [line for line in lines if "libav" not in line.lower() and "configuration:" not in line.lower()]
+    useful = [line for line in lines if not any(b in line.lower() for b in banner)]
     return " | ".join((useful or lines)[-6:])[:700]
 
 
 def _mux_photo_with_audio(image_path, audio_path, output_path, base_name):
     """Turn one still image plus its TikTok music into a widely playable MP4."""
     final_path = _unique_path(output_path, base_name, ".mp4")
-    # Keep the command close to the one that already worked on devices. Only the
-    # frame rate, keyframe interval and preset changed: a 1 fps "stillimage"
-    # encode has a single keyframe at frame 0, so gallery apps that seek to the
-    # middle of the video show a black frame. 30 fps with a keyframe every
-    # second makes the still visible wherever the player starts.
+    # A 1 fps "stillimage" encode has a single keyframe at frame 0, so gallery
+    # apps that seek to the middle of the video show a black frame. 30 fps with
+    # a keyframe every second makes the still visible wherever playback starts.
+    # Only standard FFmpeg options are used: the bundled FFmpegKit build has no
+    # libx264, so encoder-private flags like -preset make the whole command fail.
     inputs = [
         "-y",
         "-loop", "1",
@@ -591,9 +592,9 @@ def _mux_photo_with_audio(image_path, audio_path, output_path, base_name):
         "-i", audio_path,
     ]
     common = [
-        # libx264 needs even dimensions with yuv420p; TikTok images are often
-        # odd-sized, without this it silently falls back to mpeg4, which many
-        # phone gallery apps cannot decode (the original black-screen cause).
+        # Even dimensions are needed by most H.264 encoders with yuv420p;
+        # TikTok images are often odd-sized. Limited range is what phone
+        # hardware decoders expect.
         "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p",
         "-pix_fmt", "yuv420p",
         "-color_range", "tv",
@@ -603,19 +604,17 @@ def _mux_photo_with_audio(image_path, audio_path, output_path, base_name):
         "-shortest",
     ]
 
-    for video_encoder in ("libx264", "mpeg4"):
-        args = list(inputs)
-        args += ["-c:v", video_encoder]
-        if video_encoder == "libx264":
-            args += ["-preset", "veryfast"]
-        args += common + [final_path]
+    # Try every H.264 encoder this FFmpegKit build might expose, then mpeg4 as
+    # a last resort. Encoder-specific private options are deliberately avoided.
+    last_error = ""
+    for video_encoder in ("libx264", "libopenh264", "h264_mediacodec", "mpeg4"):
+        args = list(inputs) + ["-c:v", video_encoder] + common + [final_path]
         result = _run_ffmpeg(args)
         if result.startswith("SUCCESS"):
             return final_path
-        if video_encoder == "mpeg4" or "libx264" not in result.lower():
-            raise RuntimeError("Could not save the photo with audio: " + _ffmpeg_error(result))
+        last_error = result
 
-    return final_path
+    raise RuntimeError("Could not save the photo with audio: " + _ffmpeg_error(last_error))
 
 
 def _download_tiktok_photos(url, output_path, download_id, report, check_stop, include_audio=False):
