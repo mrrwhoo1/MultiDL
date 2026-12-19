@@ -22,6 +22,11 @@ data class UpdateInfo(
 
 object UpdateChecker {
 
+    // The app always tries this exact page first. It is hardcoded here so update
+    // metadata can only choose between this page and GitHub, never an arbitrary host.
+    const val DOWNLOAD_PAGE_URL = "https://multidl.mrrwhoo1.workers.dev/"
+    const val FALLBACK_DOWNLOAD_URL = "https://github.com/mrrwhoo1/MultiDL/releases/latest"
+
     private const val VERSION_URL =
     "https://raw.githubusercontent.com/mrrwhoo1/MultiDL/main/version.json"
 
@@ -142,9 +147,6 @@ object UpdateChecker {
             val latestVersionCode = json.getInt("versionCode")
             val versionName = json.getString("versionName")
             val downloadUrl = json.getString("downloadUrl")
-            // Optional: the website page to send people to. Older versions of the app
-            // do not know about this field and simply ignore it.
-            val downloadPage = json.optString("downloadPage", "")
             val releaseNotes = json.optString("releaseNotes", "")
 
             if (latestVersionCode <= currentVersionCode) {
@@ -155,18 +157,12 @@ object UpdateChecker {
                 return null
             }
 
-            // Prefer the website, but only when it is exactly my own verce; site. Anything else
-            // (or no downloadPage at all) falls back to the GitHub release link.
-            val linkToOpen = if (downloadPage.isNotBlank() && isOfficialSiteUrl(downloadPage)) {
-                downloadPage
-            } else {
-                downloadUrl
-            }
-
+            // The signed file only proves which release is official. The button always
+            // uses the two hardcoded links below: the website first, GitHub as fallback.
             UpdateInfo(
                 versionCode = latestVersionCode,
                 versionName = versionName,
-                downloadUrl = linkToOpen,
+                downloadUrl = DOWNLOAD_PAGE_URL,
                 releaseNotes = releaseNotes
             )
         } catch (_: Exception) {
@@ -191,25 +187,6 @@ object UpdateChecker {
         return verifier.verify(signatureBytes)
     }
 
-    // Only the MultiDL website is allowed: https, that exact address, no extras.
-    // Even though version.json is signed, this keeps the update button from ever
-    // opening an unexpected site.
-    private fun isOfficialSiteUrl(value: String): Boolean {
-        return try {
-            val uri = URI(value)
-
-            uri.scheme == "https" &&
-            uri.host == "multidl-website.vercel.app" &&
-            uri.rawUserInfo == null &&
-            uri.port == -1 &&
-            uri.rawQuery == null &&
-            uri.rawFragment == null &&
-            (uri.path == "" || uri.path == "/")
-        } catch (_: Exception) {
-            false
-        }
-    }
-
     private fun isOfficialReleaseUrl(value: String): Boolean {
         val uri = URI(value)
 
@@ -220,6 +197,27 @@ object UpdateChecker {
         uri.rawQuery == null &&
         uri.rawFragment == null &&
         uri.path == "/mrrwhoo1/MultiDL/releases/latest"
+    }
+
+    /** Returns true only when the hardcoded download page answers successfully. */
+    fun canOpenDownloadPage(): Boolean {
+        val connection = try {
+            URL(DOWNLOAD_PAGE_URL).openConnection() as HttpURLConnection
+        } catch (_: Exception) {
+            return false
+        }
+
+        try {
+            connection.connectTimeout = 5000
+            connection.readTimeout = 5000
+            connection.requestMethod = "HEAD"
+            connection.instanceFollowRedirects = false
+            return connection.responseCode in 200..299
+        } catch (_: Exception) {
+            return false
+        } finally {
+            connection.disconnect()
+        }
     }
 
     private fun fetchBytes(address: String): ByteArray {

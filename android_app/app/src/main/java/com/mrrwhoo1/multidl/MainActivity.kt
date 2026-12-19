@@ -23,8 +23,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
+import androidx.core.content.pm.PackageInfoCompat
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import kotlinx.coroutines.Dispatchers
@@ -61,12 +63,13 @@ class MainActivity : ComponentActivity() {
         setContent {
             //======================Update checker
             val context = LocalContext.current
+            val coroutineScope = rememberCoroutineScope()
             var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
 
             LaunchedEffect(Unit) {
-                val currentVersionCode = context.packageManager
-                .getPackageInfo(context.packageName, 0)
-                .versionCode
+                val currentVersionCode = PackageInfoCompat.getLongVersionCode(
+                    context.packageManager.getPackageInfo(context.packageName, 0)
+                ).toInt()
 
                 updateInfo = withContext(Dispatchers.IO) {
                     // Cached (6h) to avoid a network request on every app start.
@@ -139,20 +142,47 @@ class MainActivity : ComponentActivity() {
                         confirmButton = {
                             androidx.compose.material3.TextButton(
                                 onClick = {
-                                    val intent = Intent(
-                                        Intent.ACTION_VIEW,
-                                        Uri.parse(update.downloadUrl)
-                                    )
-                                    try {
-                                        context.startActivity(intent)
-                                    } catch (_: ActivityNotFoundException) {
-                                        Toast.makeText(
-                                            context,
-                                            "Unable to open the download page.",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
+                                    coroutineScope.launch {
+                                        val useWebsite = withContext(Dispatchers.IO) {
+                                            UpdateChecker.canOpenDownloadPage()
+                                        }
+                                        var opened = false
+
+                                        if (useWebsite) {
+                                            val intent = Intent(
+                                                Intent.ACTION_VIEW,
+                                                Uri.parse(update.downloadUrl)
+                                            )
+                                            try {
+                                                context.startActivity(intent)
+                                                opened = true
+                                            } catch (_: ActivityNotFoundException) {
+                                                // Try GitHub instead.
+                                            }
+                                        }
+
+                                        if (!opened) {
+                                            val fallback = Intent(
+                                                Intent.ACTION_VIEW,
+                                                Uri.parse(UpdateChecker.FALLBACK_DOWNLOAD_URL)
+                                            )
+                                            try {
+                                                context.startActivity(fallback)
+                                                opened = true
+                                            } catch (_: ActivityNotFoundException) {
+                                                // Nothing can open either link.
+                                            }
+                                        }
+
+                                        if (!opened) {
+                                            Toast.makeText(
+                                                context,
+                                                "Unable to open the download page.",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                        updateInfo = null
                                     }
-                                    updateInfo = null
                                 }
                             ) {
                                 androidx.compose.material3.Text("Download")
