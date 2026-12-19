@@ -5,23 +5,47 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MultiDL: free video, audio and photo downloader for Android</title>
 <meta name="description" content="Paste a link, pick a format, download. MultiDL runs on your phone with no account needed, no ads and no tracking. Works with YouTube, TikTok, Instagram, Facebook, X, Twitch and more.">
-<meta name="theme-color" content="#0e1018">
+<meta name="theme-color" id="theme-color" content="#12100e">
+<script>
+  // Set the saved theme before the page paints to avoid a flash of the wrong theme.
+  try {
+    var savedTheme = localStorage.getItem("multidl-theme");
+    if (savedTheme === "light" || savedTheme === "dark") {
+      document.documentElement.dataset.theme = savedTheme;
+    }
+  } catch (e) { /* storage may be disabled */ }
+</script>
 <meta property="og:title" content="MultiDL: free video, audio and photo downloader for Android">
 <meta property="og:description" content="Paste a link, pick a format, download. No account needed, no ads and no tracking.">
 <meta property="og:type" content="website">
 <link rel="icon" href="logo.png">
 <style>
   :root {
-    --bg: #0e1018;
-    --bg-glow: rgba(124, 124, 248, 0.16);
-    --panel: #1a1d2e;
-    --panel-2: #23263a;
-    --text: #eef0ff;
-    --muted: #a3a8c3;
-    --accent: #8383fb;
-    --accent-text: #0e1018;
-    --border: rgba(238, 240, 255, 0.12);
+    color-scheme: dark;
+    --bg: #12100e;
+    --bg-glow: rgba(255, 122, 69, 0.14);
+    --panel: #1d1a17;
+    --panel-2: #29241f;
+    --text: #f7f2ec;
+    --muted: #b3a99f;
+    --accent: #ff7a45;
+    --accent-text: #1a0f09;
+    --border: rgba(247, 242, 236, 0.12);
     --shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+  }
+
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --bg: #f7f4ef;
+    --bg-glow: rgba(196, 66, 18, 0.14);
+    --panel: #fffdf9;
+    --panel-2: #f0e9e1;
+    --text: #1c1814;
+    --muted: #645b53;
+    --accent: #c2410c;
+    --accent-text: #ffffff;
+    --border: rgba(28, 24, 20, 0.14);
+    --shadow: 0 18px 40px rgba(80, 50, 30, 0.14);
   }
 
   * { box-sizing: border-box; }
@@ -72,6 +96,13 @@
   .nav-links a { color: var(--muted); text-decoration: none; font-weight: 600; font-size: 0.95rem; }
   .nav-links a:hover { color: var(--text); }
   .nav-links .btn { padding: 9px 16px; font-size: 0.9rem; color: var(--accent-text); }
+  .theme-toggle {
+    width: 38px; height: 38px; border-radius: 50%; padding: 0;
+    background: transparent; color: var(--muted); border: 1px solid var(--border);
+    display: inline-grid; place-items: center; cursor: pointer; font-size: 1.05rem;
+    transition: color .15s ease, border-color .15s ease, transform .15s ease;
+  }
+  .theme-toggle:hover { color: var(--accent); border-color: var(--accent); transform: translateY(-1px); }
   @media (max-width: 760px) { .nav-links a:not(.btn) { display: none; } }
 
   /* ---------- Hero ---------- */
@@ -176,6 +207,7 @@
       <a href="#screenshots">Screenshots</a>
       <a href="#install">Install</a>
       <a href="#faq">FAQ</a>
+      <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Switch theme" title="Switch theme">🌙</button>
       <a class="btn btn-primary" href="https://github.com/mrrwhoo1/MultiDL/releases/latest">Download</a>
     </div>
   </div>
@@ -191,7 +223,7 @@
         <a class="btn btn-primary" href="https://github.com/mrrwhoo1/MultiDL/releases/latest">⬇ Download the APK</a>
         <a class="btn btn-ghost" href="https://github.com/mrrwhoo1/MultiDL">View on GitHub</a>
       </div>
-      <p class="hero-note"><strong id="download-count">1,379</strong> downloads and counting. Works with YouTube, TikTok, Instagram, Facebook, X, Twitch and over a thousand more sites.</p>
+      <p class="hero-note"><strong id="download-count">1,379</strong> total downloads.</p>
     </div>
     <div class="phones" aria-hidden="false">
       <img class="phone one" loading="eager" src="screenshots/playlist_.jpg" alt="MultiDL playlist screen showing videos available to download">
@@ -352,6 +384,28 @@
 </footer>
 
 <script>
+  (function () {
+    var root = document.documentElement;
+    var button = document.getElementById("theme-toggle");
+    var meta = document.getElementById("theme-color");
+
+    function applyTheme(theme) {
+      root.dataset.theme = theme;
+      button.textContent = theme === "dark" ? "☀️" : "🌙";
+      button.setAttribute("aria-label", theme === "dark" ? "Switch to light theme" : "Switch to dark theme");
+      button.title = button.getAttribute("aria-label");
+      if (meta) { meta.setAttribute("content", theme === "dark" ? "#12100e" : "#f7f4ef"); }
+    }
+
+    applyTheme(root.dataset.theme === "light" ? "light" : "dark");
+
+    button.addEventListener("click", function () {
+      var next = root.dataset.theme === "dark" ? "light" : "dark";
+      applyTheme(next);
+      try { localStorage.setItem("multidl-theme", next); } catch (e) { /* storage may be disabled */ }
+    });
+  })();
+
   // Shows the newest version and its release notes by reading version.json from GitHub,
   // the same file the app checks for updates. The download total comes from the GitHub
   // releases API. If either request fails, the page keeps its default text.
