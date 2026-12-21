@@ -32,6 +32,8 @@ import com.chaquo.python.android.AndroidPlatform
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+internal data class PendingShare(val url: String, val id: Int)
+
 class MainActivity : ComponentActivity() {
 
     // Android 13+ asks permission before an app may show notifications.
@@ -39,8 +41,25 @@ class MainActivity : ComponentActivity() {
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
+    // A link shared from another app waits here until the Home screen is ready to use it.
+    // The id makes repeat shares of the same link still trigger a fresh prefill.
+    private val pendingShare = mutableStateOf<PendingShare?>(null)
+    private var shareRequestId = 0
+
+    private fun deliverSharedLink(intent: Intent?) {
+        val link = sharedLinkFromIntent(intent) ?: return
+        shareRequestId += 1
+        pendingShare.value = PendingShare(link, shareRequestId)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        deliverSharedLink(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        deliverSharedLink(intent)
 
         // Draw behind the status/navigation bars on every Android version,
         // so the theme colour covers the whole screen.
@@ -118,7 +137,10 @@ class MainActivity : ComponentActivity() {
                     onAccentThemeChange = { newTheme ->
                         accentTheme = newTheme
                         prefs.edit().putString(KEY_ACCENT_THEME, newTheme.saved).apply()
-                    }
+                    },
+                    sharedUrl = pendingShare.value?.url,
+                    shareRequestId = pendingShare.value?.id ?: 0,
+                    onSharedUrlConsumed = { pendingShare.value = null }
                 )
                 //update pop up AletDialog window
 
@@ -200,6 +222,28 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
+        }
+    }
+
+    companion object {
+        private val URL_IN_TEXT = Regex("https?://[^\\s]+")
+
+        /**
+         * YouTube and TikTok share sheets send ACTION_SEND with text/plain, where
+         * EXTRA_TEXT is the link plus possibly a caption or "copy this link" text.
+         * Pull out the first real http(s) link and drop trailing punctuation.
+         */
+        internal fun sharedLinkFromIntent(intent: Intent?): String? {
+            if (intent?.action != Intent.ACTION_SEND) return null
+            if (intent.type != "text/plain") return null
+            val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return null
+            val match = URL_IN_TEXT.find(text) ?: return null
+            return match.value
+                .trimEnd('.', ',', ';', ')', ']', '}', '"', '\'')
+                .takeIf {
+                    it.startsWith("http://", ignoreCase = true) ||
+                        it.startsWith("https://", ignoreCase = true)
+                }
         }
     }
 }

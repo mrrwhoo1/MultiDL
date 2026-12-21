@@ -47,11 +47,24 @@ internal fun MultiDLScreen(
     themeMode: ThemeMode,
     onThemeModeChange: (ThemeMode) -> Unit,
     accentTheme: AccentTheme,
-    onAccentThemeChange: (AccentTheme) -> Unit
+    onAccentThemeChange: (AccentTheme) -> Unit,
+    sharedUrl: String? = null,
+    shareRequestId: Int = 0,
+    onSharedUrlConsumed: () -> Unit = {}
 ) {
     var url by rememberSaveable { mutableStateOf("") }
     var selectedFormat by rememberSaveable { mutableStateOf("HD") }
     var screen by rememberSaveable { mutableStateOf(Screen.Home) }
+
+    // A link shared from another app lands in the URL box on the Home screen.
+    // The id makes sharing the same link twice still refill the box.
+    LaunchedEffect(shareRequestId) {
+        if (shareRequestId > 0 && !sharedUrl.isNullOrBlank()) {
+            url = sharedUrl
+            screen = Screen.Home
+            onSharedUrlConsumed()
+        }
+    }
 
     // UI state that must survive rotation lives in DownloadCenter.
     val message = DownloadCenter.uiMessage
