@@ -266,7 +266,9 @@ object DownloadCenter {
                         } catch (e: Exception) {
                             Log.e("MultiDL", "Could not prepare QuickJS runtime", e)
                             ""
-                        }
+                        },
+                        item.cookieHeader,
+                        item.contentDisposition
                     )
 
                     // Python reports "pause" or "cancel" here when the user stopped it.
@@ -365,6 +367,16 @@ object DownloadCenter {
                 "png" -> "image/png"
                 "webp" -> "image/webp"
                 "gif" -> "image/gif"
+                "zip" -> "application/zip"
+                "rar" -> "application/x-rar-compressed"
+                "7z" -> "application/x-7z-compressed"
+                "tar" -> "application/x-tar"
+                "gz", "tgz" -> "application/gzip"
+                "iso" -> "application/x-iso9660-image"
+                "exe", "msi" -> "application/vnd.microsoft.portable-executable"
+                "apk" -> "application/vnd.android.package-archive"
+                "pdf" -> "application/pdf"
+                "txt", "csv" -> "text/plain"
                 else -> "application/octet-stream"
             }
         }
@@ -594,6 +606,12 @@ object DownloadCenter {
                                 put("title", item.title)
                                 put("progress", item.progress)
                                 put("paused", pausedByPerson)
+                                if (item.cookieHeader.isNotEmpty()) {
+                                    put("cookie", item.cookieHeader)
+                                }
+                                if (item.contentDisposition.isNotEmpty()) {
+                                    put("contentDisposition", item.contentDisposition)
+                                }
                             }
                         )
                     }
@@ -631,7 +649,9 @@ object DownloadCenter {
                                 title = saved.optString("title", ""),
                                 progress = saved.optInt("progress", 0),
                                 status = if (pausedByPerson) "Paused" else "Queued",
-                                state = if (pausedByPerson) DownloadState.PAUSED else DownloadState.QUEUED
+                                state = if (pausedByPerson) DownloadState.PAUSED else DownloadState.QUEUED,
+                                cookieHeader = saved.optString("cookie", ""),
+                                contentDisposition = saved.optString("contentDisposition", "")
                             )
                         )
                     }
