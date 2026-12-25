@@ -5,7 +5,7 @@ Called from Kotlin through Chaquopy. It downloads media with yt-dlp and uses
 the Android FFmpeg bridge (FfmpegBridge.executeArguments) for MP3 conversion
 and video/audio merging.
 
-    download(f, url, progress_hook=None, output_path=None, download_id="", cookie_file="", js_runtime_path="") -> {
+    download(f, url, progress_hook=None, output_path=None, download_id="", cookie_file="", js_runtime_path="", cookie_header="", content_disposition="") -> {
         "success":   True / False,
         "title":     video title (or the error text when success is False),
         "file_path": path of the finished file ("" on failure),
@@ -14,7 +14,9 @@ and video/audio merging.
 
 `progress_hook` may be a Kotlin listener object with onProgress(percent, status)
 or a plain Python callable progress_hook(percent, status).
-`f` is "HD", "Data Saver", "Audio", "Photos" or "PhotosWithAudio".
+`f` is "HD", "Data Saver", "Audio", "Photos", "PhotosWithAudio" or "Files".
+Direct file links (ZIP, RAR, EXE, ISO, MP4, ...) are routed to our own stdlib
+engine in direct_downloader.py before yt-dlp is ever called.
 """
 
 """
@@ -787,6 +789,8 @@ def download(
     download_id="",
     cookie_file="",
     js_runtime_path="",
+    cookie_header="",
+    content_disposition="",
 ):
     logger = _CollectLogger()
     ydl_ref = {}
@@ -826,6 +830,46 @@ def download(
         def check_stop():
             if _stop_requests.get(download_id):
                 raise DownloadStopped()
+
+        # Direct file links (ZIP, RAR, EXE, ISO, MP4, ...): MultiDL's own
+        # stdlib engine, with Range resume, Content-Disposition filenames and
+        # WebView session cookies. Also handles download links picked up by
+        # the in-app Web screen.
+        from direct_downloader import download_direct, is_direct_file_url
+
+        if is_direct_file_url(url):
+            def register_partial(path):
+                _partial_files.setdefault(download_id, set()).add(path)
+
+            try:
+                return download_direct(
+                    url,
+                    output_path,
+                    download_id,
+                    report,
+                    check_stop,
+                    register_partial,
+                    content_disposition=content_disposition,
+                    cookie_header=cookie_header,
+                )
+            except Exception as direct_error:
+                stop_reason = _stop_requests.pop(download_id, None)
+                if stop_reason:
+                    if stop_reason == "cancel":
+                        _delete_partial_files(download_id)
+                    else:
+                        _delete_partial_files(download_id, keep_partials=True)
+                    return {
+                        "success": False,
+                        "stopped": stop_reason,
+                        "title": "",
+                        "file_path": "",
+                    }
+                return {
+                    "success": False,
+                    "title": (str(direct_error).strip() or direct_error.__class__.__name__)[:1000],
+                    "file_path": "",
+                }
 
         # TikTok photo/slideshow downloads (no yt-dlp, no FFmpeg).
         # This is the fallback engine path for media yt-dlp doesn't support.
