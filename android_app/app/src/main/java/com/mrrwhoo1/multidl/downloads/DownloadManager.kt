@@ -33,7 +33,11 @@ data class DownloadItem(
                         // True when the download was paused only because the internet went away. These
                         // continue by themselves when the internet is back. A download the person paused
                         // with the Pause button never does.
-                        var pausedByNetwork: Boolean = false
+                        var pausedByNetwork: Boolean = false,
+                        // Session cookies from the in-app WebView for file links that need a site login.
+                        val cookieHeader: String = "",
+                        // Content-Disposition reported by WebView when the file link has no extension.
+                        val contentDisposition: String = ""
 )
 
 /**
@@ -98,10 +102,17 @@ class MultiDLDownloadManager(
          * Adds a new download to the queue.
          */
         @Synchronized
-        fun addDownload(url: String, format: String) {
+        fun addDownload(
+            url: String,
+            format: String,
+            cookieHeader: String = "",
+            contentDisposition: String = ""
+        ) {
             val item = DownloadItem(
                 url = url,
-                format = format
+                format = format,
+                cookieHeader = cookieHeader,
+                contentDisposition = contentDisposition
             )
 
             downloads.add(item)
