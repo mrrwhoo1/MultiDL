@@ -17,6 +17,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.util.Log
+import android.webkit.CookieManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -257,12 +258,8 @@ internal fun MultiDLScreen(
                         val dedupeKey = "${name.lowercase()}|$size|$dateAdded"
                         if (!seenKeys.add(dedupeKey)) continue
 
-                        // Only keep media we actually produce / manage.
-                        val isMedia = mimeType.startsWith("video/", ignoreCase = true) ||
-                            mimeType.startsWith("audio/", ignoreCase = true) ||
-                            mimeType.startsWith("image/", ignoreCase = true)
-                        if (!isMedia) continue
-
+                        // Keep every file saved into Download/MultiDL, including ZIP, RAR,
+                        // EXE, ISO and other direct downloads (not just video/audio/images).
                         files.add(
                             DownloadedMedia(
                                 name = name,
@@ -604,6 +601,23 @@ internal fun MultiDLScreen(
         url = ""
     }
 
+    // Called by WebScreen when a direct file link or Content-Disposition download
+    // is picked up while browsing. Uses MultiDL's own stdlib Python engine ("Files").
+    fun queueWebFile(link: String, contentDisposition: String): String {
+        if (!isSafeHttpUrl(link)) {
+            DownloadCenter.setMessage("Blocked an unsafe download link.")
+            return "blocked link"
+        }
+        val cookie = try {
+            CookieManager.getInstance().getCookie(link).orEmpty().take(4096)
+        } catch (_: Exception) {
+            ""
+        }
+        downloadManager.addDownload(link, "Files", cookie, contentDisposition)
+        BatteryOptimization.askOnce(activityContext)
+        return DirectLinks.displayName(link, contentDisposition)
+    }
+
     // Asks Python to read the post metadata first. No media is downloaded here.
     fun probeTikTokPhoto(link: String, format: String) {
         DownloadCenter.setMessage("Checking this photo post…")
@@ -670,7 +684,8 @@ internal fun MultiDLScreen(
     }
 
     // System back gesture: About and Licences return to Settings.
-    BackHandler(enabled = screen != Screen.Home) {
+    // WebScreen handles its own back gesture (WebView history first).
+    BackHandler(enabled = screen != Screen.Home && screen != Screen.Web) {
         screen = when (screen) {
             Screen.About, Screen.Licences, Screen.YouTubeLogin -> Screen.Settings
             else -> Screen.Home
@@ -772,6 +787,14 @@ internal fun MultiDLScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
+                        text = "New Web tab: browse inside MultiDL and file links (ZIP, RAR, EXE, ISO, MP4 and more) are picked up automatically.",
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Direct file links now use MultiDL's own download engine with resume and support for browser login cookies.",
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
                         text = "TikTok photo posts now save as separate images. Single photos with music can be saved as a video.",
                         fontWeight = FontWeight.SemiBold
                     )
@@ -858,8 +881,17 @@ internal fun MultiDLScreen(
                                       onViewAll = { screen = Screen.AllDownloads },
                                       unfinishedDownloads = downloadQueue.count { it.isUnfinished() },
                                       onOpenDownloads = { screen = Screen.ActiveDownloads },
+                                      onOpenWeb = { screen = Screen.Web },
                                       onOpenSettings = { screen = Screen.Settings },
                                       onDownload = { startDownload() }
+            )
+
+            Screen.Web -> WebScreen(
+                initialUrl = url,
+                onBack = { screen = Screen.Home },
+                onDirectFile = { link, contentDisposition ->
+                    queueWebFile(link, contentDisposition)
+                }
             )
 
             Screen.AllDownloads -> AllDownloadsScreen(
