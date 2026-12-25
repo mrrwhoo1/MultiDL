@@ -143,7 +143,12 @@ internal fun FileRow(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = if (file.mimeType.startsWith("video/")) "▶" else "♫",
+                        text = when {
+                            file.mimeType.startsWith("video/") -> "▶"
+                            file.mimeType.startsWith("audio/") -> "♫"
+                            file.mimeType.startsWith("image/") -> "▣"
+                            else -> "▤"
+                        },
                          color = colors.accent,
                          fontSize = 24.sp,
                          fontWeight = FontWeight.Bold
