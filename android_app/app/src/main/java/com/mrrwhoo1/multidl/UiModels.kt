@@ -16,7 +16,7 @@ internal const val KEY_DARK_THEME = "dark_theme"
 // Last app version for which the "What's new" dialog was shown or dismissed.
 internal const val KEY_LAST_SEEN_WHATS_NEW_VERSION = "last_seen_whats_new_version"
 
-internal enum class Screen { Home, AllDownloads, ActiveDownloads, Settings, About, Licences, YouTubeLogin }
+internal enum class Screen { Home, Web, AllDownloads, ActiveDownloads, Settings, About, Licences, YouTubeLogin }
 
 internal data class DownloadedMedia(
     val name: String,
