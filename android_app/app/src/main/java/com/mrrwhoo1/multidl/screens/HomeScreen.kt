@@ -12,6 +12,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -45,6 +46,7 @@ internal fun HomeScreen(
                         onViewAll: () -> Unit,
                         unfinishedDownloads: Int,
                         onOpenDownloads: () -> Unit,
+                        onOpenWeb: () -> Unit,
                         onOpenSettings: () -> Unit,
                         onDownload: () -> Unit
 ) {
@@ -103,6 +105,14 @@ internal fun HomeScreen(
                          tint = colors.text
                     )
                 }
+            }
+
+            IconButton(onClick = onOpenWeb) {
+                Icon(
+                    imageVector = Icons.Filled.Language,
+                     contentDescription = "Web",
+                     tint = colors.text
+                )
             }
 
             IconButton(onClick = onOpenSettings) {
@@ -234,7 +244,7 @@ internal fun HomeScreen(
             Spacer(modifier = Modifier.height(10.dp))
 
             Text(
-                text = "TikTok photo links are detected automatically — paste a /photo/ link to save the images.",
+                text = "TikTok photo links and direct file links (ZIP, RAR, EXE, ISO, MP4…) are detected automatically. Use the Web button to browse for them.",
                  color = colors.muted,
                  fontSize = 12.sp
             )
